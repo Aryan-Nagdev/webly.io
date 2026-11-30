@@ -1,0 +1,217 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\WebsiteGenerator;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class FinalImprovementsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_published_site_uses_https_asset_urls_behind_proxy(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $user = User::factory()->create();
+        $business = $user->businesses()->create([
+            'name' => 'Proxy Cinema',
+            'city' => 'Mumbai',
+            'status' => 'generated',
+            'theme' => ['category' => 'services', 'primary' => '#0f172a'],
+        ]);
+
+        $photo = UploadedFile::fake()->create('venue.jpg', 80, 'image/jpeg');
+        $this->actingAs($user)->post(route('editor.photos', $business), ['photo' => $photo])->assertRedirect();
+        $photoId = $business->photos()->first()->id;
+
+        $business->sections()->create([
+            'key' => 'home',
+            'title' => 'Home',
+            'is_enabled' => true,
+            'sort_order' => 0,
+            'content_json' => [
+                'headline' => 'Proxy Cinema',
+                'image_ids' => [$photoId],
+            ],
+        ]);
+
+        $this->actingAs($user)->post(route('businesses.publish', $business))->assertRedirect();
+        $business->refresh();
+
+        $response = $this->withHeaders([
+            'X-Forwarded-Proto' => 'https',
+            'X-Forwarded-Host' => 'demo-proxy.trycloudflare.com',
+            'Host' => 'demo-proxy.trycloudflare.com',
+        ])->get('/sites/' . $business->public_slug);
+
+        $response->assertOk()
+            ->assertSee('https://demo-proxy.trycloudflare.com/css/site.css', false)
+            ->assertSee('https://demo-proxy.trycloudflare.com/storage/published/' . $business->public_slug, false);
+    }
+
+    public function test_generator_consolidates_redundant_and_empty_sections(): void
+    {
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode([
+                        'needs_user_input' => false,
+                        'questions' => [],
+                        'business_summary' => 'Modern cinema venue in Mumbai.',
+                        'business_category' => 'services',
+                        'verified_facts' => ['name' => 'CinePlex', 'city' => 'Mumbai'],
+                        'omitted_unverified' => [],
+                        'theme' => ['category' => 'services', 'primary' => '#0f172a'],
+                        'sections' => [
+                            ['key' => 'home', 'enabled' => true, 'title' => 'Home', 'headline' => 'CinePlex', 'body' => '<p>IMAX Cinema</p>'],
+                            ['key' => 'about', 'enabled' => true, 'title' => 'About', 'headline' => 'About CinePlex', 'body' => '<p>Open since 2024.</p>'],
+                            ['key' => 'services', 'enabled' => true, 'title' => 'Experiences', 'headline' => 'Auditoriums', 'items' => [['title' => '4K Laser', 'description' => 'Large screen']]],
+                            ['key' => 'products', 'enabled' => true, 'title' => 'Seating', 'headline' => 'Seats', 'items' => [['title' => 'Royal Recliner', 'price' => '₹650']]],
+                            ['key' => 'why_choose_us', 'enabled' => true, 'title' => 'Why Us', 'headline' => 'Highlights', 'items' => [['title' => 'Dolby Sound', 'description' => 'Immersive audio']]],
+                            ['key' => 'gallery', 'enabled' => true, 'title' => 'Gallery', 'headline' => 'Gallery', 'image_ids' => [], 'body' => '', 'items' => []],
+                            ['key' => 'faqs', 'enabled' => true, 'title' => 'FAQs', 'headline' => 'FAQs', 'items' => []],
+                            ['key' => 'location', 'enabled' => true, 'title' => 'Visit Us', 'address' => 'Wadala, Mumbai', 'hours' => '9 AM - 11 PM'],
+                            ['key' => 'contact', 'enabled' => true, 'title' => 'Contact', 'headline' => 'Contact Us', 'phone' => '+91 22 4000 1000'],
+                        ],
+                    ])]]],
+                ]],
+            ]),
+        ]);
+
+        $user = User::factory()->create();
+        $business = $user->businesses()->create([
+            'name' => 'CinePlex',
+            'city' => 'Mumbai',
+            'status' => 'collected',
+            'collected_information' => ['provided' => ['name' => 'CinePlex']],
+        ]);
+
+        app(WebsiteGenerator::class)->generate($business, true);
+        $business->refresh();
+
+        $keys = $business->sections()->where('is_enabled', true)->pluck('key')->all();
+        $this->assertNotContains('gallery', $keys);
+        $this->assertNotContains('faqs', $keys);
+        $this->assertNotContains('location', $keys);
+
+        $contact = $business->sections()->where('key', 'contact')->first();
+        $this->assertSame('Wadala, Mumbai', $contact->content('address'));
+        $this->assertSame('9 AM - 11 PM', $contact->content('hours'));
+    }
+
+    public function test_drag_and_drop_section_reorder_and_add_preserves_theme(): void
+    {
+        $user = User::factory()->create();
+        $business = $user->businesses()->create([
+            'name' => 'Studio Nova',
+            'status' => 'generated',
+            'theme' => ['primary' => '#b91c1c', 'secondary' => '#1c1917', 'accent' => '#d97706'],
+        ]);
+
+        $home = $business->sections()->create(['key' => 'home', 'title' => 'Home', 'is_enabled' => true, 'sort_order' => 0, 'content_json' => ['headline' => 'Nova']]);
+        $about = $business->sections()->create(['key' => 'about', 'title' => 'About', 'is_enabled' => true, 'sort_order' => 1, 'content_json' => ['headline' => 'About Nova']]);
+        $contact = $business->sections()->create(['key' => 'contact', 'title' => 'Contact', 'is_enabled' => true, 'sort_order' => 2, 'content_json' => ['headline' => 'Contact Nova']]);
+
+        // Reorder via JSON endpoint (simulates drag-and-drop drop event)
+        $this->actingAs($user)
+            ->putJson(route('editor.sections.reorder', $business), [
+                'order' => [$home->id, $contact->id, $about->id],
+            ])
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+
+        $orderedKeys = $business->sections()->pluck('key')->all();
+        $this->assertSame(['home', 'contact', 'about'], $orderedKeys);
+
+        // Adding a new section preserves theme
+        $this->actingAs($user)
+            ->post(route('editor.sections.store', $business), [
+                'key' => 'testimonials',
+                'title' => 'Client Reviews',
+            ])
+            ->assertRedirect();
+
+        $business->refresh();
+        $this->assertSame('#b91c1c', $business->theme['primary']);
+        $this->assertDatabaseHas('website_sections', [
+            'business_id' => $business->id,
+            'key' => 'testimonials',
+            'is_enabled' => true,
+        ]);
+    }
+
+    public function test_dashboard_and_website_deletion_removes_everything_including_public_url(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $owner = User::factory()->create();
+        $otherUser = User::factory()->create();
+
+        $business = $owner->businesses()->create([
+            'name' => 'Temp Bistro',
+            'city' => 'Pune',
+            'status' => 'generated',
+            'theme' => ['category' => 'restaurant', 'primary' => '#b91c1c'],
+        ]);
+
+        $photo = UploadedFile::fake()->create('dish.jpg', 80, 'image/jpeg');
+        $this->actingAs($owner)->post(route('editor.photos', $business), ['photo' => $photo])->assertRedirect();
+        $fileRecord = $business->photos()->first();
+
+        $business->sections()->create([
+            'key' => 'home',
+            'title' => 'Home',
+            'is_enabled' => true,
+            'sort_order' => 0,
+            'content_json' => ['headline' => 'Temp Bistro', 'image_ids' => [$fileRecord->id]],
+        ]);
+
+        $this->actingAs($owner)->post(route('businesses.publish', $business))->assertRedirect();
+        $business->refresh();
+        $slug = $business->public_slug;
+        $publicFilePath = $business->photos()->first()->public_path;
+
+        // Dashboard renders hero, templates, live examples, and delete trigger
+        $this->actingAs($owner)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Build Your Website in Minutes')
+            ->assertSee('Example Websites to Explore')
+            ->assertSee('Website Styles &amp; Industry Templates', false)
+            ->assertSee('openDeleteWebsiteModal', false);
+
+        // Public URL is initially accessible
+        $this->get('/sites/' . $slug)->assertOk()->assertSee('Temp Bistro');
+        Storage::disk('public')->assertExists($publicFilePath);
+
+        // Unauthorized user cannot delete website
+        $this->actingAs($otherUser)
+            ->delete(route('businesses.destroy', $business))
+            ->assertForbidden();
+        $this->assertDatabaseHas('businesses', ['id' => $business->id]);
+
+        // Owner deletes website cleanly
+        $this->actingAs($owner)
+            ->delete(route('businesses.destroy', $business))
+            ->assertRedirect(route('dashboard'));
+
+        $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+        $this->assertDatabaseMissing('website_sections', ['business_id' => $business->id]);
+        $this->assertDatabaseMissing('published_sites', ['slug' => $slug]);
+        $this->assertDatabaseMissing('business_files', ['business_id' => $business->id]);
+        Storage::disk('local')->assertMissing($fileRecord->path);
+        Storage::disk('public')->assertMissing($publicFilePath);
+
+        // Public URLs now return 404
+        $this->get('/sites/' . $slug)->assertNotFound();
+        $this->get('/s/' . $slug)->assertNotFound();
+    }
+}
