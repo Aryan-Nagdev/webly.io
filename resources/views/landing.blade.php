@@ -201,7 +201,7 @@
         <p class="section-desc" style="margin-bottom: 2rem;">
             Upload your business info and let Gemini create a professional website in minutes.
         </p>
-        <a class="btn-primary" href="{{ $ctaTarget }}" style="font-size: 1rem; padding: 0.85rem 2rem; margin: 0 auto;">
+        <a class="btn-primary" href="{{ auth()->check() ? route('dashboard') : route('register') }}" style="font-size: 1rem; padding: 0.85rem 2rem; margin: 0 auto;">
             <i class="bi bi-magic"></i> {{ auth()->check() ? 'Create New Website' : 'Start building free' }}
         </a>
         <div style="margin-top: 1.25rem; font-size: 0.78rem; color: rgba(255,255,255,0.35);">No coding · Real verified facts · Live in minutes</div>

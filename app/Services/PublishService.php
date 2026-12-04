@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Models\Business;
 use App\Models\PublishedSite;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use ZipArchive;
 
 class PublishService
 {
@@ -36,6 +38,14 @@ class PublishService
 
         $baseUrl = rtrim(config('app.public_url') ?: config('app.url') ?: url('/'), '/');
         $url = $baseUrl . '/sites/' . $slug;
+
+        $existing = PublishedSite::where('business_id', $business->id)->first();
+        if (config('services.netlify.token')) {
+            $netlifyUrl = $this->deployToNetlify($business, $slug, $snapshot, $existing);
+            if ($netlifyUrl) {
+                $url = $netlifyUrl;
+            }
+        }
 
         $published = PublishedSite::updateOrCreate(
             ['business_id' => $business->id],
@@ -91,6 +101,104 @@ class PublishService
             || Business::where('public_slug', $slug)->where('id', '!=', $business->id)->exists());
 
         return $slug;
+    }
+
+    protected function deployToNetlify(Business $business, string $slug, array &$snapshot, ?PublishedSite $existing): ?string
+    {
+        $token = config('services.netlify.token');
+        if (! $token) {
+            return null;
+        }
+
+        $freshBusiness = $business->fresh(['sections', 'files', 'photos']);
+        $html = view('sites.render', [
+            'business' => $freshBusiness,
+            'theme' => $snapshot['theme'] ?? $freshBusiness->theme ?? [],
+            'sections' => $freshBusiness->sections,
+            'mode' => 'public',
+            'snapshot' => $snapshot,
+        ])->render();
+
+        $cssUrl = asset('css/site.css');
+        $storageBase = rtrim(asset('storage'), '/') . '/';
+        $html = str_replace(
+            [$cssUrl, '/css/site.css', $storageBase, '/storage/'],
+            ['css/site.css', 'css/site.css', 'storage/', 'storage/'],
+            $html
+        );
+
+        $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'netlify_' . $slug . '_' . Str::random(6) . '.zip';
+        $zip = new ZipArchive();
+        if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            throw new \RuntimeException('Failed to create deployment archive.');
+        }
+
+        $zip->addFromString('index.html', $html);
+
+        $siteCssPath = public_path('css/site.css');
+        if (is_file($siteCssPath)) {
+            $zip->addFile($siteCssPath, 'css/site.css');
+        }
+
+        $publicDisk = Storage::disk('public');
+        foreach ($publicDisk->files('published/' . $slug) as $storageFile) {
+            $fullPath = $publicDisk->path($storageFile);
+            if (is_file($fullPath)) {
+                $zip->addFile($fullPath, 'storage/' . str_replace('\\', '/', $storageFile));
+            }
+        }
+        $zip->close();
+
+        try {
+            $siteId = $existing?->snapshot['netlify_site_id'] ?? null;
+            if (! $siteId) {
+                $siteId = $this->createNetlifySite($token, $slug);
+            }
+
+            $deployRes = Http::withToken($token)
+                ->timeout(60)
+                ->withBody(file_get_contents($zipPath), 'application/zip')
+                ->post("https://api.netlify.com/api/v1/sites/{$siteId}/deploys");
+
+            if ($deployRes->status() === 404) {
+                $siteId = $this->createNetlifySite($token, $slug);
+                $deployRes = Http::withToken($token)
+                    ->timeout(60)
+                    ->withBody(file_get_contents($zipPath), 'application/zip')
+                    ->post("https://api.netlify.com/api/v1/sites/{$siteId}/deploys");
+            }
+
+            if (! $deployRes->successful()) {
+                throw new \RuntimeException('Netlify deploy failed: ' . $deployRes->body());
+            }
+
+            $snapshot['netlify_site_id'] = $siteId;
+
+            return $deployRes->json('ssl_url') ?: $deployRes->json('url');
+        } finally {
+            @unlink($zipPath);
+        }
+    }
+
+    protected function createNetlifySite(string $token, string $slug): string
+    {
+        $siteRes = Http::withToken($token)
+            ->timeout(30)
+            ->post('https://api.netlify.com/api/v1/sites', [
+                'name' => Str::limit($slug . '-' . Str::lower(Str::random(4)), 60, ''),
+            ]);
+
+        if (! $siteRes->successful()) {
+            $siteRes = Http::withToken($token)
+                ->timeout(30)
+                ->post('https://api.netlify.com/api/v1/sites', []);
+        }
+
+        if (! $siteRes->successful()) {
+            throw new \RuntimeException('Netlify site creation failed: ' . $siteRes->body());
+        }
+
+        return (string) $siteRes->json('id');
     }
 
     protected function copyPublicImages(Business $business, string $slug): void

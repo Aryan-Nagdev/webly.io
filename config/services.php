@@ -42,4 +42,8 @@ return [
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
     ],
 
+    'netlify' => [
+        'token' => env('NETLIFY_AUTH_TOKEN'),
+    ],
+
 ];

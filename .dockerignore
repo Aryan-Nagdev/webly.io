@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules
+vendor
+public/storage
+storage/logs/*
+storage/app/public/*
+storage/app/private/*
+Screen_recordings_
+cloudflared.exe
+.phpunit.result.cache
+tests
