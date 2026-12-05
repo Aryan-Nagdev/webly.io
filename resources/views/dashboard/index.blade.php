@@ -12,7 +12,7 @@
             </div>
             <h1 class="dash-hero-title">Build Your Website in Minutes</h1>
             <p class="dash-hero-desc">
-                Share your business name, PDF menus, brochures, photos, or social links. Google Gemini verifies real business details and builds a category-specific, responsive website you can customize and publish live with zero coding.
+                Share your business name, PDF menus, brochures, photos, or social links. AI verifies real business details and builds a category-specific, responsive website you can customize and publish live with zero coding.
             </p>
             <div style="display: flex; gap: 0.85rem; flex-wrap: wrap; align-items: center;">
                 <a class="btn-primary" href="{{ route('businesses.create') }}" style="padding: 0.82rem 1.75rem; font-size: 0.94rem;">
@@ -176,7 +176,7 @@
                 <div style="font-size: 2.5rem; margin-bottom: 0.85rem;">🚀</div>
                 <div style="font-family: var(--font-display); font-size: 1.35rem; color: #fff; margin-bottom: 0.5rem;">Ready for your first AI-built website?</div>
                 <p style="color: rgba(255,255,255,0.5); font-size: 0.88rem; max-width: 460px; margin: 0 auto 1.35rem;">
-                    Add a business name, city, social links, PDF menus, or photos—Gemini transforms your real details into a tailored multi-section site.
+                    Add a business name, city, social links, PDF menus, or photos—AI transforms your real details into a tailored multi-section site.
                 </p>
                 <a class="btn-primary" href="{{ route('businesses.create') }}">
                     <i class="bi bi-magic"></i> Create New Website
@@ -191,7 +191,7 @@
             <div class="dash-section-head">
                 <div>
                     <h2 class="dash-section-title">Example Websites to Explore</h2>
-                    <p class="dash-section-sub">Open real websites built and published with Google Gemini to inspect layout, typography, and interactivity.</p>
+                    <p class="dash-section-sub">Open real websites built and published with Webly AI to inspect layout, typography, and interactivity.</p>
                 </div>
             </div>
             <div class="template-gallery-grid">

@@ -29,7 +29,7 @@
 
     <div style="margin-bottom: 2rem;">
         <h1 style="font-family: var(--font-display); font-size: 1.8rem; color: #fff; margin-bottom: 0.4rem; letter-spacing: -0.02em;">Create Your Website with Webly.io</h1>
-        <p style="color: rgba(255,255,255,0.48); font-size: 0.9rem; margin: 0;">Choose a website template design and share your business details, PDFs, links, and photos. Gemini uses real facts from everything you provide.</p>
+        <p style="color: rgba(255,255,255,0.48); font-size: 0.9rem; margin: 0;">Choose a website template design and share your business details, PDFs, links, and photos. AI uses real facts from everything you provide.</p>
     </div>
 
     <form method="POST" action="{{ route('businesses.store') }}" enctype="multipart/form-data"
@@ -125,7 +125,7 @@
                 <div class="form-group" style="margin-bottom: 0;">
                     <label class="form-label">Business Notes, Description &amp; Highlights</label>
                     <textarea class="form-control" name="notes" rows="4"
-                              placeholder="Tell us about your business — specialties, history, opening hours, pricing, rooms/menu/services, awards. Gemini uses only real verified facts.">{{ old('notes') }}</textarea>
+                              placeholder="Tell us about your business — specialties, history, opening hours, pricing, rooms/menu/services, awards. AI uses only real verified facts.">{{ old('notes') }}</textarea>
                     <div class="form-hint">The more accurate context you share, the richer your generated offerings and descriptions will be.</div>
                 </div>
             </div>
@@ -137,7 +137,7 @@
                 <div class="form-section-icon amber"><i class="bi bi-cloud-upload"></i></div>
                 <div>
                     <div class="form-section-title">Upload Documents &amp; Photos</div>
-                    <div class="form-section-desc">Gemini extracts menus, services &amp; prices from PDFs, checks relevance, and places photos intelligently</div>
+                    <div class="form-section-desc">AI extracts menus, services &amp; prices from PDFs, checks relevance, and places photos intelligently</div>
                 </div>
                 <span class="chip amber" style="margin-left: auto;">Optional</span>
             </div>
@@ -180,7 +180,7 @@
                 <div class="form-section-icon green"><i class="bi bi-globe2"></i></div>
                 <div>
                     <div class="form-section-title">Online Links &amp; Listings</div>
-                    <div class="form-section-desc">Website, Google Business, and social profiles — Gemini scans accessible pages automatically</div>
+                    <div class="form-section-desc">Website, Google Business, and social profiles — AI scans accessible pages automatically</div>
                 </div>
                 <span class="chip green" style="margin-left: auto;">Optional</span>
             </div>

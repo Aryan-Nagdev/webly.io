@@ -114,9 +114,9 @@
 <div class="ai-overlay" id="ai-overlay">
     <div class="ai-overlay-card">
         <div class="ai-spinner"></div>
-        <div class="ai-spinner-label">Google Gemini AI</div>
+        <div class="ai-spinner-label">Webly AI</div>
         <div class="ai-spinner-title" id="ai-overlay-title">Working…</div>
-        <div class="ai-spinner-desc">Please wait while Gemini processes your real business information safely.</div>
+        <div class="ai-spinner-desc">Please wait while AI processes your business information.</div>
         <div class="ai-progress-steps" id="ai-progress-steps">
             <div class="ai-step active" data-ai-step="1"><span>1</span> Inspecting verified facts, PDFs &amp; links</div>
             <div class="ai-step" data-ai-step="2"><span>2</span> Matching category theme &amp; color palette</div>

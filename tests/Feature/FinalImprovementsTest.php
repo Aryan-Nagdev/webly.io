@@ -214,4 +214,51 @@ class FinalImprovementsTest extends TestCase
         $this->get('/sites/' . $slug)->assertNotFound();
         $this->get('/s/' . $slug)->assertNotFound();
     }
+
+    public function test_selected_template_is_strictly_applied_and_generation_does_not_block(): void
+    {
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode([
+                        'needs_user_input' => true,
+                        'questions' => [['field' => 'phone', 'question' => 'Phone?']],
+                        'business_summary' => 'Developer training platform.',
+                        'business_category' => 'general',
+                        'verified_facts' => ['name' => 'Harry Academy', 'city' => 'Mumbai'],
+                        'theme' => [
+                            'category' => 'general',
+                            'layout' => 'modern-split',
+                            'primary' => '#000000',
+                            'font_heading' => 'Inter',
+                        ],
+                        'sections' => [
+                            ['key' => 'home', 'enabled' => true, 'title' => 'Home', 'headline' => 'Harry Academy', 'body' => '<p>Learn coding.</p>'],
+                            ['key' => 'contact', 'enabled' => true, 'title' => 'Contact', 'headline' => 'Contact Us'],
+                        ],
+                    ])]]],
+                ]],
+            ]),
+        ]);
+
+        $user = User::factory()->create();
+        $business = $user->businesses()->create([
+            'name' => 'Harry Academy',
+            'city' => 'Mumbai',
+            'selected_template' => 'saas-dark',
+            'status' => 'collected',
+            'collected_information' => ['provided' => ['name' => 'Harry Academy']],
+        ]);
+
+        $this->actingAs($user)
+            ->post(route('businesses.generate', $business))
+            ->assertRedirect(route('editor.show', $business));
+
+        $business->refresh();
+        $this->assertSame('generated', $business->status);
+        $this->assertSame('saas-dark', $business->theme['layout']);
+        $this->assertSame('#4f46e5', $business->theme['primary']);
+        $this->assertSame('Space Grotesk', $business->theme['font_heading']);
+        $this->assertGreaterThanOrEqual(2, $business->sections()->count());
+    }
 }

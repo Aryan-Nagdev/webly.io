@@ -105,6 +105,12 @@ body.app-body { overflow: hidden; }
                                 'medical-clean' => 'Medical Clean (Clinical Care & Services)',
                                 'fashion-minimal' => 'Fashion Editorial (Minimal Sharp Lookbook)',
                                 'industrial-bold' => 'Industrial Bold (Construction & Projects)',
+                                'saas-dark' => 'Nebula Tech (SaaS & AI Startups)',
+                                'education-academy' => 'Scholar Academy (Coaching & Courses)',
+                                'creative-portfolio' => 'Studio Prism (Creators & Agencies)',
+                                'salon-spa' => 'Serene Botanica (Salons & Spas)',
+                                'fitness-energy' => 'Pulse Athletics (Gyms & Sports)',
+                                'real-estate' => 'Horizon Estates (Real Estate & Interiors)',
                                 'modern-split' => 'Modern Split (Clean Services & Agency)',
                             ] as $val => $label)
                                 <option value="{{ $val }}" @selected($currentLayout === $val)>{{ $label }}</option>
@@ -117,7 +123,7 @@ body.app-body { overflow: hidden; }
                             <label for="fontHeadingSelect">Heading Font</label>
                             <select class="add-section-select" name="font_heading" id="fontHeadingSelect" style="margin-bottom: 0;"
                                     onchange="updateLivePreview('--font-heading', '\'' + this.value + '\', Georgia, serif')">
-                                @foreach(['Fraunces', 'Cinzel', 'Playfair Display', 'Cormorant Garamond', 'Outfit', 'Plus Jakarta Sans', 'Inter'] as $font)
+                                @foreach(['Fraunces', 'Cinzel', 'Playfair Display', 'Cormorant Garamond', 'Outfit', 'Space Grotesk', 'Plus Jakarta Sans', 'Inter'] as $font)
                                     <option value="{{ $font }}" @selected($currentFontHeading === $font)>{{ $font }}</option>
                                 @endforeach
                             </select>
@@ -552,10 +558,10 @@ body.app-body { overflow: hidden; }
                 <hr class="divider">
 
                 <div class="section-label-heading">Full AI Regeneration</div>
-                <form method="POST" action="{{ route('businesses.generate', $business) }}" data-ai-wait="Gemini is regenerating your entire website…"
+                <form method="POST" action="{{ route('businesses.generate', $business) }}" data-ai-wait="AI is regenerating your entire website…"
                       style="padding: 1rem; background: rgba(99,102,241,0.06); border: 1px solid rgba(99,102,241,0.18); border-radius: var(--radius); margin-bottom: 1rem;">
                     @csrf
-                    <div style="font-size: 0.82rem; font-weight: 600; color: rgba(255,255,255,0.75); margin-bottom: 0.5rem;">Regenerate with Google Gemini</div>
+                    <div style="font-size: 0.82rem; font-weight: 600; color: rgba(255,255,255,0.75); margin-bottom: 0.5rem;">Regenerate Website with AI</div>
                     <div style="font-size: 0.74rem; color: rgba(255,255,255,0.4); margin-bottom: 0.75rem; line-height: 1.5;">
                         Rebuilds all sections from your collected business facts and uploaded files.
                     </div>

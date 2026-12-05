@@ -37,7 +37,7 @@ class GeminiService
     ): string {
         $key = config('services.gemini.key');
         if (! filled($key)) {
-            throw new GeminiException('Gemini API key is missing. Add GEMINI_API_KEY to your .env file.');
+            throw new GeminiException('AI API key is missing. Add GEMINI_API_KEY to your environment variables.');
         }
 
         $parts = [['text' => $prompt]];
@@ -138,10 +138,10 @@ class GeminiService
         }
 
         if ($lastException) {
-            throw new GeminiException('Gemini connection failed: ' . $lastException->getMessage());
+            throw new GeminiException('AI connection failed: ' . $lastException->getMessage());
         }
 
-        throw new GeminiException('Gemini returned an empty response. Please try again.');
+        throw new GeminiException('AI returned an empty response. Please try again.');
     }
 
     public function describeImage(string $absolutePath, string $mime, string $instruction): string
@@ -251,7 +251,7 @@ class GeminiService
             'tail' => mb_substr($clean, -400),
         ]);
 
-        throw new GeminiException('Gemini did not return valid JSON. Please try generating again.');
+        throw new GeminiException('AI did not return a valid website response. Please try generating again.');
     }
 
     protected function unavailableException(Response $response): GeminiException
@@ -265,13 +265,13 @@ class GeminiService
         ]);
 
         if ($status === 401 || $status === 403) {
-            return new GeminiException('Gemini rejected the API key. Check GEMINI_API_KEY in your .env file.');
+            return new GeminiException('AI rejected the API key. Check GEMINI_API_KEY in your environment variables.');
         }
 
         if ($status === 429) {
-            return new GeminiException('Gemini is rate-limited right now. Wait a moment and try again. Existing website data was not changed.');
+            return new GeminiException('AI is rate-limited right now. Wait a moment and try again. Existing website data was not changed.');
         }
 
-        return new GeminiException('Gemini is unavailable (HTTP '.$status.'). Existing website data was not changed. '.$message);
+        return new GeminiException('AI service is temporarily unavailable (HTTP '.$status.'). Existing website data was not changed. '.$message);
     }
 }

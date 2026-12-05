@@ -30,30 +30,26 @@ class GenerationController extends Controller
         return redirect()->route('businesses.show', $business)->with('status', $message);
     }
 
-    public function generate(Request $request, Business $business, WebsiteGenerator $generator)
+    public function generate(Request $request, Business $business, WebsiteGenerator $generator, InformationCollector $collector)
     {
         abort_unless($business->user_id === $request->user()->id, 403);
         set_time_limit(180);
 
-        if (! $business->collected_information) {
-            return back()->with('error', 'Collect business information before generating a website.');
-        }
-
         try {
+            if (! $business->collected_information) {
+                $collector->collect($business);
+                $business->refresh();
+            }
+
             $generator->generate(
                 $business->fresh(['files', 'sections', 'photos']),
-                $request->boolean('use_verified_only')
+                true
             );
         } catch (GeminiException $e) {
             return back()->with('error', $e->getMessage());
         }
 
         $business->refresh();
-
-        if ($business->status === 'needs_input') {
-            return redirect()->route('businesses.show', $business)
-                ->with('status', 'Gemini needs a few verified details before it can finish the website. Nothing was guessed.');
-        }
 
         return redirect()->route('editor.show', $business)
             ->with('status', 'Website generated. Review the live preview, then edit or publish.');
@@ -79,18 +75,14 @@ class GenerationController extends Controller
         ]);
 
         try {
-            $generator->generate($business->fresh(['files', 'sections', 'photos']));
+            $generator->generate($business->fresh(['files', 'sections', 'photos']), true);
         } catch (GeminiException $e) {
             return back()->with('error', $e->getMessage());
         }
 
         $business->refresh();
-        if ($business->status === 'needs_input') {
-            return redirect()->route('businesses.show', $business)
-                ->with('status', 'Some details are still missing. Answer the remaining questions or add source files.');
-        }
 
         return redirect()->route('editor.show', $business)
-            ->with('status', 'Website generated from your verified answers.');
+            ->with('status', 'Website generated. Review the live preview, then edit or publish.');
     }
 }

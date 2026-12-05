@@ -38,20 +38,7 @@ class WebsiteGenerator
         $business->update(['status' => 'generating', 'generation_error' => null]);
 
         try {
-            $payload = $this->requestSite($business, $useVerifiedOnly);
-            $questions = $payload['questions'] ?? [];
-            $needsInput = (bool) ($payload['needs_user_input'] ?? false) && ! $useVerifiedOnly;
-
-            if ($needsInput && is_array($questions) && count($questions) > 0) {
-                $business->update([
-                    'questions' => $questions,
-                    'status' => 'needs_input',
-                    'theme' => $payload['theme'] ?? $business->theme,
-                ]);
-
-                return $business->fresh(['sections', 'files']);
-            }
-
+            $payload = $this->requestSite($business, true);
             $this->persistGeneratedSite($business, $payload, 'generate');
 
             return $business->fresh(['sections', 'files']);
@@ -103,7 +90,12 @@ class WebsiteGenerator
 
     protected function persistGeneratedSite(Business $business, array $payload, string $action): void
     {
-        $theme = $this->normalizeTheme($payload['theme'] ?? []);
+        $rawTheme = is_array($payload['theme'] ?? null) ? $payload['theme'] : [];
+        if ($tpl = $business->selectedTemplateConfig()) {
+            $rawTheme = array_merge($rawTheme, $tpl['theme']);
+        }
+
+        $theme = $this->normalizeTheme($rawTheme);
         $incoming = $this->consolidateSections(
             collect($payload['sections'] ?? [])->keyBy(fn ($section) => $section['key'] ?? '')
         );
@@ -222,12 +214,16 @@ class WebsiteGenerator
         })->values()->all();
         $photoJson = json_encode($photos, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         $answers = json_encode($business->answers ?: [], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-        $mode = $useVerifiedOnly
-            ? 'Use verified facts only. Do not ask questions. Omit anything unverified.'
-            : 'Ask the user when facts are missing or conflicting.';
+        $mode = 'Always generate a complete, ready-to-publish website immediately (needs_user_input must be false, questions must be []). Use all available verified facts and omit unknown optional fields instead of asking questions.';
+
+        $tpl = $business->selectedTemplateConfig();
+        $templateInstruction = $tpl
+            ? "\nSTRICT SELECTED TEMPLATE (MUST FOLLOW EXACTLY):\nThe user explicitly selected the \"{$tpl['name']}\" template ({$tpl['tagline']}).\n- You MUST set business_category and theme.category to \"{$tpl['category']}\".\n- You MUST set theme.layout to \"{$tpl['layout']}\".\n- You MUST keep the exact theme colors and fonts of this template.\n- Prioritize these sections: " . implode(', ', $tpl['recommended_sections']) . ".\n"
+            : '';
 
         $prompt = <<<PROMPT
 You generate a complete, professional, custom-designed website for a real business based on verified information.
+{$templateInstruction}
 
 Analyze the business and identify its business category: "hotel", "restaurant", "ngo", "healthcare", "retail", "construction", "services", or "general".
 Different businesses must have distinctly tailored website designs, color palettes, typography, and section layouts:

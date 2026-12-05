@@ -205,7 +205,7 @@ PROMPT;
                 $file->update([
                     'extracted_text' => json_encode($defaultMeta),
                     'extraction_status' => 'complete',
-                    'extraction_error' => 'Gemini vision analysis skipped: ' . $e->getMessage(),
+                    'extraction_error' => 'AI vision analysis skipped: ' . $e->getMessage(),
                     'is_relevant' => true,
                     'user_decision' => in_array($file->user_decision, ['use', 'skip'], true) ? $file->user_decision : 'auto',
                 ]);
@@ -331,7 +331,7 @@ PROMPT;
                 $file->update([
                     'extracted_text' => mb_substr($fallbackText, 0, 20000),
                     'extraction_status' => 'complete',
-                    'extraction_error' => $geminiError ? "Gemini extraction skipped ({$geminiError}); used local PDF parser." : null,
+                    'extraction_error' => $geminiError ? "AI extraction skipped ({$geminiError}); used local PDF parser." : null,
                     'is_relevant' => true,
                     'user_decision' => in_array($file->user_decision, ['use', 'skip'], true) ? $file->user_decision : 'auto',
                 ]);

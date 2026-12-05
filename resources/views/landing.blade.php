@@ -26,14 +26,14 @@
         <div class="hero-left">
             <div class="hero-badge">
                 <i class="bi bi-stars"></i>
-                Powered by Google Gemini AI
+                Powered by Smart AI
             </div>
             <h1 class="hero-title">
                 Your business info<br>
                 becomes a <span class="gradient-text">real website</span>
             </h1>
             <p class="hero-desc">
-                Upload PDFs, menus, brochures, photos, and social links. Gemini analyzes everything and builds a category-tailored, responsive website with live visual customization—zero coding needed.
+                Upload PDFs, menus, brochures, photos, and social links. AI analyzes everything and builds a category-tailored, responsive website with live visual customization—zero coding needed.
             </p>
             <div class="hero-actions">
                 @auth
@@ -54,7 +54,7 @@
             </div>
             <div class="hero-stats">
                 <div class="stat-item">
-                    <div class="stat-number">6+</div>
+                    <div class="stat-number">12+</div>
                     <div class="stat-label">Industry Design Styles</div>
                 </div>
                 <div class="stat-item">
@@ -91,7 +91,7 @@
                         </div>
                         <div class="preview-step done">
                             <div class="step-num">✓</div>
-                            <span>Gemini collects &amp; verifies business facts</span>
+                            <span>AI collects &amp; verifies business facts</span>
                         </div>
                         <div class="preview-step done">
                             <div class="step-num">✓</div>
@@ -117,7 +117,7 @@
 <section class="features-section" style="padding-bottom: 2rem;">
     <div class="section-label">Tailored By Category</div>
     <h2 class="section-title">Every business gets a distinct aesthetic</h2>
-    <p class="section-desc">Gemini detects your business type and creates an industry-specific design, typography pairing, and section layout—never a one-size-fits-all template.</p>
+    <p class="section-desc">AI detects your business type and creates an industry-specific design, typography pairing, and section layout—never a one-size-fits-all template.</p>
 
     <div class="template-gallery-grid">
         @foreach(\App\Support\WebsiteTemplates::all() as $tpl)
@@ -154,7 +154,7 @@
 <section class="features-section">
     <div class="section-label">How it works</div>
     <h2 class="section-title">Everything your business needs online</h2>
-    <p class="section-desc">From raw business information to a live, shareable website—powered by Google Gemini, with zero design experience required.</p>
+    <p class="section-desc">From raw business information to a live, shareable website—powered by AI, with zero design experience required.</p>
 
     <div class="features-grid">
         <div class="feature-card">
@@ -165,7 +165,7 @@
         <div class="feature-card">
             <div class="feature-icon">🔍</div>
             <div class="feature-title">AI Fact Collection</div>
-            <div class="feature-desc">Gemini reads PDFs, analyzes photos, scrapes links, and asks targeted questions instead of inventing details.</div>
+            <div class="feature-desc">AI reads PDFs, analyzes photos, scrapes links, and verifies real details instead of inventing them.</div>
         </div>
         <div class="feature-card">
             <div class="feature-icon">🖼️</div>
@@ -199,7 +199,7 @@
         </div>
         <h2 class="section-title" style="margin-bottom: 0.75rem;">Ready to build?</h2>
         <p class="section-desc" style="margin-bottom: 2rem;">
-            Upload your business info and let Gemini create a professional website in minutes.
+            Upload your business info and let AI create a professional website in minutes.
         </p>
         <a class="btn-primary" href="{{ auth()->check() ? route('dashboard') : route('register') }}" style="font-size: 1rem; padding: 0.85rem 2rem; margin: 0 auto;">
             <i class="bi bi-magic"></i> {{ auth()->check() ? 'Create New Website' : 'Start building free' }}

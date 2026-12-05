@@ -11,7 +11,7 @@
                 Webly.io
             </a>
             <h2 class="auth-left-title">Build your first website today</h2>
-            <p class="auth-left-desc">Join business owners who create professional websites without any design or coding skills—powered by Google Gemini AI.</p>
+            <p class="auth-left-desc">Join business owners who create professional websites without any design or coding skills—powered by AI.</p>
             <ul class="auth-features">
                 <li class="auth-feature">
                     <div class="auth-feature-icon"><i class="bi bi-upload"></i></div>
@@ -23,7 +23,7 @@
                 </li>
                 <li class="auth-feature">
                     <div class="auth-feature-icon"><i class="bi bi-stars"></i></div>
-                    Gemini designs your website
+                    AI designs your website
                 </li>
                 <li class="auth-feature">
                     <div class="auth-feature-icon"><i class="bi bi-share"></i></div>

@@ -67,37 +67,6 @@
         </div>
     @endif
 
-    {{-- Needs Input Warning --}}
-    @if ($business->status === 'needs_input' && $business->questions)
-        <div class="warning-box" style="margin-bottom: 1.5rem;">
-            <div class="warning-box-title">
-                <i class="bi bi-exclamation-triangle-fill"></i>
-                Gemini needs your confirmation on a few details
-            </div>
-            <p style="font-size: 0.84rem; color: rgba(255,255,255,0.55); margin-bottom: 1.25rem; line-height: 1.6;">
-                Some important facts were missing or contradictory across your sources. Provide confirmed details below, or leave them blank to omit them from the generated website.
-            </p>
-            <form method="POST" action="{{ route('businesses.answers', $business) }}" data-ai-wait="Applying your answers and generating your website…">
-                @csrf
-                <div class="row-fields" style="margin-bottom: 1rem;">
-                    @foreach ($business->questions as $question)
-                        @php $field = $question['field'] ?? ('q'. $loop->index); @endphp
-                        <div>
-                            <label class="form-label">{{ $question['question'] ?? $field }}</label>
-                            @if (!empty($question['reason']))
-                                <div style="font-size: 0.74rem; color: rgba(255,255,255,0.38); margin-bottom: 0.3rem;">{{ $question['reason'] }}</div>
-                            @endif
-                            <input class="form-control" name="answers[{{ $field }}]" value="{{ $business->answers[$field] ?? '' }}" placeholder="Enter confirmed value">
-                        </div>
-                    @endforeach
-                </div>
-                <button class="btn-primary" type="submit">
-                    <i class="bi bi-check-circle"></i> Continue Generation with Answers
-                </button>
-            </form>
-        </div>
-    @endif
-
     <div class="grid-2">
         {{-- Left Column --}}
         <div>
@@ -110,21 +79,16 @@
                     </div>
                 </div>
                 <p class="gen-action-desc">
-                    Gemini analyzes verified facts and uploaded files, selects a business archetype (Hotel, Restaurant, NGO, Healthcare, Retail, Construction), and crafts custom sections, themes, and photo placements.
+                    AI analyzes your verified details and uploaded files, applies your chosen template (or auto-matches your business type), and builds custom sections, themes, and photo placements.
                 </p>
 
                 <div class="gen-action-row" style="flex-direction: column; align-items: stretch; gap: 0.85rem;">
-                    <form method="POST" action="{{ route('businesses.generate', $business) }}" data-ai-wait="Gemini is analyzing your facts and generating your tailored website…">
+                    <form method="POST" action="{{ route('businesses.generate', $business) }}" data-ai-wait="AI is analyzing your facts and generating your website…">
                         @csrf
-                        <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1rem; padding: 0.65rem 0.9rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-sm); border: 1px solid rgba(255,255,255,0.07);">
-                            <input type="checkbox" name="use_verified_only" value="1" id="verifiedOnly" style="width: 15px; height: 15px; accent-color: var(--brand); flex-shrink: 0;">
-                            <label for="verifiedOnly" style="font-size: 0.82rem; color: rgba(255,255,255,0.6); cursor: pointer; margin: 0;">
-                                <strong style="color: rgba(255,255,255,0.85);">Use only verified facts</strong> — Never ask questions, omit anything unverified
-                            </label>
-                        </div>
+                        <input type="hidden" name="use_verified_only" value="1">
                         <button class="btn-primary" type="submit" @disabled(! $business->collected_information) style="width: 100%; justify-content: center; font-size: 0.92rem;">
                             <i class="bi bi-magic"></i>
-                            {{ $business->sections->isNotEmpty() ? 'Regenerate Website with Gemini' : 'Generate Website with Gemini' }}
+                            {{ $business->sections->isNotEmpty() ? 'Regenerate Website' : 'Generate Website' }}
                         </button>
                     </form>
 
@@ -262,6 +226,17 @@
                                 <label class="form-label">X / Twitter</label>
                                 <input class="form-control" type="url" name="twitter_url" value="{{ old('twitter_url', $business->twitter_url) }}" placeholder="https://x.com/...">
                             </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Website Template</label>
+                            <select class="form-control" name="selected_template">
+                                <option value="">Auto-Detect Best Style</option>
+                                @foreach(\App\Support\WebsiteTemplates::all() as $tpl)
+                                    <option value="{{ $tpl['key'] }}" @selected(old('selected_template', $business->selected_template) === $tpl['key'])>
+                                        {{ $tpl['name'] }} — {{ $tpl['tagline'] }}
+                                    </option>
+                                @endforeach
+                            </select>
                         </div>
                         <div class="form-group">
                             <label class="form-label">Notes</label>

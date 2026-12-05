@@ -15,7 +15,7 @@
             <ul class="auth-features">
                 <li class="auth-feature">
                     <div class="auth-feature-icon"><i class="bi bi-cpu"></i></div>
-                    Google Gemini analyzes your info
+                    AI analyzes your business info
                 </li>
                 <li class="auth-feature">
                     <div class="auth-feature-icon"><i class="bi bi-palette2"></i></div>

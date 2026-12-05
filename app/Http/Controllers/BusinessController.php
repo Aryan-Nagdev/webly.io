@@ -73,7 +73,14 @@ class BusinessController extends Controller
 
         $business->update($data);
 
-        return back()->with('status', 'Business details updated. Re-collect information if you added new links.');
+        if (array_key_exists('selected_template', $data)) {
+            $tpl = \App\Support\WebsiteTemplates::get($data['selected_template'] ?: null);
+            if ($tpl) {
+                $business->update(['theme' => $tpl['theme']]);
+            }
+        }
+
+        return back()->with('status', 'Business details updated.');
     }
 
     public function uploadFiles(Request $request, Business $business)
