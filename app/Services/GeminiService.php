@@ -6,18 +6,35 @@ use App\Exceptions\GeminiException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class GeminiService
 {
     public function generateJson(string $prompt, array $images = [], bool $webSearch = false, ?string $model = null): array
     {
-        $text = $this->generateText($prompt, $images, $webSearch, $model);
+        $text = $this->generateText($prompt, $images, $webSearch, $model, true);
 
-        return $this->decodeJson($text);
+        try {
+            return $this->decodeJson($text);
+        } catch (GeminiException $e) {
+            Log::warning('Gemini JSON decode failed on primary attempt, retrying with stronger fallback model.', [
+                'preview' => mb_substr($text, 0, 500),
+            ]);
+
+            $fallbackModel = $model === 'gemini-flash-latest' ? 'gemini-3.8-flash' : 'gemini-flash-latest';
+            $retryText = $this->generateText($prompt, $images, $webSearch, $fallbackModel, true);
+
+            return $this->decodeJson($retryText);
+        }
     }
 
-    public function generateText(string $prompt, array $images = [], bool $webSearch = false, ?string $model = null): string
-    {
+    public function generateText(
+        string $prompt,
+        array $images = [],
+        bool $webSearch = false,
+        ?string $model = null,
+        bool $jsonMode = false
+    ): string {
         $key = config('services.gemini.key');
         if (! filled($key)) {
             throw new GeminiException('Gemini API key is missing. Add GEMINI_API_KEY to your .env file.');
@@ -33,15 +50,21 @@ class GeminiService
             ];
         }
 
+        $generationConfig = [
+            'temperature' => 0.2,
+            'maxOutputTokens' => 16384,
+        ];
+
+        if ($jsonMode && ! $webSearch) {
+            $generationConfig['responseMimeType'] = 'application/json';
+        }
+
         $payload = [
             'contents' => [[
                 'role' => 'user',
                 'parts' => $parts,
             ]],
-            'generationConfig' => [
-                'temperature' => 0.2,
-                'maxOutputTokens' => 8192,
-            ],
+            'generationConfig' => $generationConfig,
         ];
 
         if ($webSearch) {
@@ -57,6 +80,7 @@ class GeminiService
             'gemini-flash-lite-latest',
             'gemini-3.5-flash-lite',
             'gemini-3.1-flash-lite',
+            'gemini-flash-latest',
             'gemini-3.8-flash',
         ]));
 
@@ -64,22 +88,24 @@ class GeminiService
         $lastException = null;
 
         foreach ($modelsToTry as $targetModel) {
+            $requestPayload = $payload;
+
             try {
-                $response = $this->post($targetModel, $payload);
+                $response = $this->post($targetModel, $requestPayload);
             } catch (Throwable $e) {
                 Log::warning("Gemini model {$targetModel} connection failed: " . $e->getMessage());
                 $lastException = $e;
                 continue;
             }
 
-            if ($webSearch && $response->status() === 400) {
-                Log::warning('Gemini web search tool rejected, retrying without grounding.', [
+            if ($response->status() === 400 && ($webSearch || isset($requestPayload['generationConfig']['responseMimeType']))) {
+                Log::warning('Gemini 400 response, retrying without tools/responseMimeType.', [
                     'model' => $targetModel,
                     'body' => $response->body(),
                 ]);
-                unset($payload['tools']);
+                unset($requestPayload['tools'], $requestPayload['generationConfig']['responseMimeType']);
                 try {
-                    $response = $this->post($targetModel, $payload);
+                    $response = $this->post($targetModel, $requestPayload);
                 } catch (Throwable $e) {
                     $lastException = $e;
                     continue;
@@ -157,7 +183,7 @@ class GeminiService
         $base = rtrim((string) config('services.gemini.base_url'), '/');
         $url = $base.'/models/'.$model.':generateContent';
 
-        return Http::timeout(55)
+        return Http::timeout(85)
             ->connectTimeout(15)
             ->withoutVerifying()
             ->acceptJson()
@@ -175,6 +201,9 @@ class GeminiService
         $parts = data_get($json, 'candidates.0.content.parts', []);
         $chunks = [];
         foreach ($parts as $part) {
+            if (! empty($part['thought'])) {
+                continue;
+            }
             if (! empty($part['text'])) {
                 $chunks[] = $part['text'];
             }
@@ -186,21 +215,43 @@ class GeminiService
     public function decodeJson(string $text): array
     {
         $clean = trim($text);
-        $clean = preg_replace('/^```(?:json)?\s*/i', '', $clean) ?? $clean;
-        $clean = preg_replace('/\s*```$/', '', $clean) ?? $clean;
+        if (preg_match('/```(?:json)?\s*(\{.*\})\s*```/s', $clean, $matches)) {
+            $clean = trim($matches[1]);
+        } else {
+            $clean = preg_replace('/^```(?:json)?\s*/i', '', $clean) ?? $clean;
+            $clean = preg_replace('/\s*```$/', '', $clean) ?? $clean;
+        }
+
+        $decoded = json_decode($clean, true, 512, JSON_INVALID_UTF8_SUBSTITUTE);
+        if (is_array($decoded)) {
+            return $decoded;
+        }
 
         $start = strpos($clean, '{');
         $end = strrpos($clean, '}');
-        if ($start === false || $end === false || $end <= $start) {
-            throw new GeminiException('Gemini did not return valid JSON. Please try generating again.');
+        if ($start !== false && $end !== false && $end > $start) {
+            $slice = substr($clean, $start, $end - $start + 1);
+            $decoded = json_decode($slice, true, 512, JSON_INVALID_UTF8_SUBSTITUTE);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+
+            // Repair trailing commas or raw control characters
+            $repaired = preg_replace('/,\s*([}\]])/', '$1', $slice) ?? $slice;
+            $repaired = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $repaired) ?? $repaired;
+            $decoded = json_decode($repaired, true, 512, JSON_INVALID_UTF8_SUBSTITUTE);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
         }
 
-        $decoded = json_decode(substr($clean, $start, $end - $start + 1), true);
-        if (! is_array($decoded)) {
-            throw new GeminiException('Gemini did not return valid JSON. Please try generating again.');
-        }
+        Log::warning('Gemini JSON decode failed', [
+            'length' => strlen($clean),
+            'head' => mb_substr($clean, 0, 400),
+            'tail' => mb_substr($clean, -400),
+        ]);
 
-        return $decoded;
+        throw new GeminiException('Gemini did not return valid JSON. Please try generating again.');
     }
 
     protected function unavailableException(Response $response): GeminiException
