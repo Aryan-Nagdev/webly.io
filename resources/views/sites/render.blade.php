@@ -121,7 +121,21 @@
         if ($heroImages->isEmpty() && $photos->isNotEmpty()) {
             $heroImages = collect([$photos->first()]);
         }
-        $heroSliderImages = $heroImages->merge($photos->values())->unique('id')->take(5)->values();
+        $heroSliderImages = $heroImages->merge($photos->values())->unique('id')->take(6)->values();
+        $spotlightItems = collect();
+        foreach ($enabled->whereIn('key', ['services', 'products', 'projects', 'rooms']) as $sec) {
+            foreach ($sec->content('items', []) as $it) {
+                if (!empty($it['title'])) {
+                    $spotlightItems->push([
+                        'section' => $sec->key,
+                        'section_title' => $sec->title ?: ucfirst($sec->key),
+                        'title' => $it['title'],
+                        'description' => $it['description'] ?? '',
+                        'price' => $it['price'] ?? '',
+                    ]);
+                }
+            }
+        }
         $secondaryTarget = $enabled->firstWhere('key', 'rooms')
             ?? $enabled->firstWhere('key', 'products')
             ?? $enabled->firstWhere('key', 'projects')
@@ -194,10 +208,22 @@
                 <div class="gs-hero-image-wrap" id="gsHeroSwitcher">
                     <div class="gs-hero-slider">
                         @foreach ($heroSliderImages as $hIdx => $hPhoto)
-                            <div class="gs-hero-slide {{ $hIdx === 0 ? 'active' : '' }}" data-hero-slide="{{ $hIdx }}">
-                                <img src="{{ business_image_url($hPhoto, $mode) }}" alt="{{ $business->displayName() }}">
+                            @php
+                                $slideSpot = $spotlightItems->get($hIdx);
+                                $slideTitle = $hIdx === 0
+                                    ? $business->displayName()
+                                    : ($slideSpot['title'] ?? ($hPhoto->safeCaption($business->displayName())));
+                                $slideSub = $hIdx === 0
+                                    ? ($business->city ?: $catInfo['badge'])
+                                    : ($slideSpot ? trim(($slideSpot['price'] ? $slideSpot['price'] . ' · ' : '') . $slideSpot['section_title']) : $catInfo['badge']);
+                            @endphp
+                            <div class="gs-hero-slide {{ $hIdx === 0 ? 'active' : '' }}" data-hero-slide="{{ $hIdx }}" data-slide-title="{{ $slideTitle }}" data-slide-sub="{{ $slideSub }}">
+                                <img src="{{ business_image_url($hPhoto, $mode) }}" alt="{{ $slideTitle }}">
                             </div>
                         @endforeach
+                        @if ($heroSliderImages->count() > 1)
+                            <div class="gs-hero-slide-progress" id="gsHeroProgress"></div>
+                        @endif
                     </div>
                     @if ($heroSliderImages->count() > 1)
                         <div class="gs-hero-switcher-controls">
@@ -213,8 +239,8 @@
                     <div class="gs-hero-float-card">
                         <div class="gs-hero-float-icon"><i class="bi {{ $catInfo['icon'] }}"></i></div>
                         <div>
-                            <div class="gs-hero-float-title">{{ $business->displayName() }}</div>
-                            <div class="gs-hero-float-sub">{{ $business->city ?: $catInfo['badge'] }}</div>
+                            <div class="gs-hero-float-title" id="gsHeroFloatTitle">{{ $business->displayName() }}</div>
+                            <div class="gs-hero-float-sub" id="gsHeroFloatSub">{{ $business->city ?: $catInfo['badge'] }}</div>
                         </div>
                     </div>
                 </div>
@@ -292,6 +318,55 @@
                 @endif
             </div>
         </div>
+    @endif
+
+    {{-- Flipkart-Style Auto-Switching Spotlight Showcase Banner --}}
+    @if ($spotlightItems->count() >= 2 && $photos->isNotEmpty())
+        <section class="gs-spotlight-section gs-reveal">
+            <div class="gs-spotlight-banner" id="gsSpotlightBanner">
+                @foreach ($spotlightItems->take(5) as $spIdx => $sp)
+                    @php
+                        $spPhoto = $photos->values()->get($spIdx % $photos->count());
+                        $spImgUrl = $spPhoto ? business_image_url($spPhoto, $mode) : null;
+                    @endphp
+                    <div class="gs-spotlight-slide {{ $spIdx === 0 ? 'active' : '' }}" data-spotlight-slide="{{ $spIdx }}">
+                        <div class="gs-spotlight-copy">
+                            <span class="gs-spotlight-pill">
+                                <i class="bi bi-lightning-charge-fill"></i> Featured {{ $sp['section_title'] }}
+                            </span>
+                            <h3>{{ $sp['title'] }}</h3>
+                            @if (!empty($sp['description']))
+                                <p>{{ \Illuminate\Support\Str::limit($sp['description'], 160) }}</p>
+                            @endif
+                            <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 1.1rem;">
+                                @if (!empty($sp['price']))
+                                    <span class="gs-spotlight-price">{{ $sp['price'] }}</span>
+                                @endif
+                                <a class="gs-cta" href="#{{ $sp['section'] }}" style="padding: 0.68rem 1.35rem; font-size: 0.88rem;">
+                                    <span>Explore {{ $sp['section_title'] }}</span>
+                                    <i class="bi bi-arrow-right"></i>
+                                </a>
+                            </div>
+                        </div>
+                        @if ($spImgUrl)
+                            <div class="gs-spotlight-media">
+                                <img src="{{ $spImgUrl }}" alt="{{ $sp['title'] }}" loading="lazy">
+                            </div>
+                        @endif
+                    </div>
+                @endforeach
+
+                <div class="gs-spotlight-nav">
+                    <button type="button" class="gs-spotlight-arrow" onclick="switchSpotlight(-1)" aria-label="Previous highlight">&#10094;</button>
+                    <div class="gs-spotlight-dots" id="gsSpotlightDots">
+                        @foreach ($spotlightItems->take(5) as $spIdx => $sp)
+                            <button type="button" class="gs-spotlight-dot {{ $spIdx === 0 ? 'active' : '' }}" onclick="setSpotlight({{ $spIdx }})" aria-label="Highlight {{ $spIdx + 1 }}"></button>
+                        @endforeach
+                    </div>
+                    <button type="button" class="gs-spotlight-arrow" onclick="switchSpotlight(1)" aria-label="Next highlight">&#10095;</button>
+                </div>
+            </div>
+        </section>
     @endif
 @endif
 
@@ -481,9 +556,18 @@
                     </div>
                 @endif
                 <div class="gs-grid" id="menuGrid-{{ $section->id }}">
-                    @foreach ($items as $item)
+                    @foreach ($items as $idx => $item)
                         @continue(empty($item['title']) && empty($item['description']))
+                        @php
+                            $menuPool = $secImages->isNotEmpty() ? $secImages : $photos->values();
+                            $menuImg = $menuPool->isNotEmpty() ? $menuPool->get($idx % $menuPool->count()) : null;
+                        @endphp
                         <article class="gs-menu-card gs-3d-card" data-search="{{ strtolower(($item['title'] ?? '') . ' ' . ($item['description'] ?? '')) }}">
+                            @if ($menuImg)
+                                <div class="gs-card-thumb">
+                                    <img src="{{ business_image_url($menuImg, $mode) }}" alt="{{ $item['title'] ?? 'Item' }}" loading="lazy">
+                                </div>
+                            @endif
                             <div>
                                 <div class="gs-card-header">
                                     <h3 style="font-family: var(--font-heading); font-size: 1.15rem; color: var(--heading-color); margin: 0;">{{ $item['title'] ?? '' }}</h3>
@@ -572,10 +656,19 @@
             {{-- Services / Other Generic Item Grids --}}
             @elseif (!empty($items))
                 <div class="gs-grid">
-                    @foreach ($items as $item)
+                    @foreach ($items as $idx => $item)
                         @continue(empty($item['title']) && empty($item['description']))
-                        @php $icon = $mapItemIcon(($item['title'] ?? '') . ' ' . ($item['description'] ?? '')); @endphp
+                        @php
+                            $icon = $mapItemIcon(($item['title'] ?? '') . ' ' . ($item['description'] ?? ''));
+                            $srvPool = $secImages->isNotEmpty() ? $secImages : $photos->values();
+                            $srvImg = $srvPool->isNotEmpty() ? $srvPool->get($idx % $srvPool->count()) : null;
+                        @endphp
                         <article class="gs-card gs-3d-card">
+                            @if ($srvImg)
+                                <div class="gs-card-thumb" style="margin: -1.75rem -1.75rem 1.25rem; border-radius: 0;">
+                                    <img src="{{ business_image_url($srvImg, $mode) }}" alt="{{ $item['title'] ?? 'Service' }}" loading="lazy">
+                                </div>
+                            @endif
                             <div class="gs-card-header">
                                 <div style="display: flex; align-items: center; gap: 0.65rem;">
                                     <span class="gs-why-check" style="width: 36px; height: 36px;"><i class="bi {{ $icon }}"></i></span>
@@ -875,18 +968,36 @@ function closeMobileNav() {
     onScroll();
 })();
 
-// Hero Image Switcher (auto + manual)
+// Hero Image Switcher (auto + manual + dynamic spotlight caption + progress bar)
 (function initHeroSwitcher() {
     const slides = Array.from(document.querySelectorAll('[data-hero-slide]'));
     const dots = Array.from(document.querySelectorAll('#gsHeroDots .gs-hero-switcher-dot'));
+    const titleEl = document.getElementById('gsHeroFloatTitle');
+    const subEl = document.getElementById('gsHeroFloatSub');
+    const bar = document.getElementById('gsHeroProgress');
     if (slides.length <= 1) return;
     let current = 0;
     let paused = false;
+
+    function restartProgress() {
+        if (!bar) return;
+        bar.style.transition = 'none';
+        bar.style.width = '0%';
+        void bar.offsetWidth;
+        bar.style.transition = 'width 4.4s linear';
+        bar.style.width = '100%';
+    }
 
     function render(idx) {
         current = (idx + slides.length) % slides.length;
         slides.forEach((s, i) => s.classList.toggle('active', i === current));
         dots.forEach((d, i) => d.classList.toggle('active', i === current));
+        const activeSlide = slides[current];
+        if (activeSlide && titleEl && subEl) {
+            titleEl.textContent = activeSlide.getAttribute('data-slide-title') || '';
+            subEl.textContent = activeSlide.getAttribute('data-slide-sub') || '';
+        }
+        restartProgress();
     }
 
     window.switchHeroSlide = function (delta) { render(current + delta); };
@@ -897,7 +1008,33 @@ function closeMobileNav() {
         wrap.addEventListener('mouseenter', () => { paused = true; });
         wrap.addEventListener('mouseleave', () => { paused = false; });
     }
+    restartProgress();
     setInterval(() => { if (!paused) render(current + 1); }, 4500);
+})();
+
+// Flipkart-Style Spotlight Banner Switcher
+(function initSpotlightSwitcher() {
+    const slides = Array.from(document.querySelectorAll('[data-spotlight-slide]'));
+    const dots = Array.from(document.querySelectorAll('#gsSpotlightDots .gs-spotlight-dot'));
+    const banner = document.getElementById('gsSpotlightBanner');
+    if (slides.length <= 1) return;
+    let idx = 0;
+    let paused = false;
+
+    function show(next) {
+        idx = (next + slides.length) % slides.length;
+        slides.forEach((s, i) => s.classList.toggle('active', i === idx));
+        dots.forEach((d, i) => d.classList.toggle('active', i === idx));
+    }
+
+    window.switchSpotlight = function (delta) { show(idx + delta); };
+    window.setSpotlight = function (target) { show(target); };
+
+    if (banner) {
+        banner.addEventListener('mouseenter', () => { paused = true; });
+        banner.addEventListener('mouseleave', () => { paused = false; });
+    }
+    setInterval(() => { if (!paused) show(idx + 1); }, 4200);
 })();
 
 // Scroll-reveal transitions
@@ -918,15 +1055,20 @@ function closeMobileNav() {
     els.forEach(el => io.observe(el));
 })();
 
-// Subtle 3D tilt hover on interactive cards
+// 3D perspective tilt + dynamic specular light sheen on interactive cards
 (function init3dTilt() {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    document.querySelectorAll('.gs-3d-card').forEach(card => {
+    document.querySelectorAll('.gs-3d-card').forEach((card, i) => {
+        card.style.transitionDelay = Math.min(i % 4, 3) * 60 + 'ms';
         card.addEventListener('mousemove', (e) => {
             const rect = card.getBoundingClientRect();
-            const x = (e.clientX - rect.left) / rect.width - 0.5;
-            const y = (e.clientY - rect.top) / rect.height - 0.5;
-            card.style.transform = `perspective(900px) rotateX(${(-y * 4).toFixed(2)}deg) rotateY(${(x * 4).toFixed(2)}deg) translateY(-5px)`;
+            const px = (e.clientX - rect.left) / rect.width;
+            const py = (e.clientY - rect.top) / rect.height;
+            const x = px - 0.5;
+            const y = py - 0.5;
+            card.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
+            card.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+            card.style.transform = `perspective(950px) rotateX(${(-y * 7).toFixed(2)}deg) rotateY(${(x * 7).toFixed(2)}deg) translateY(-7px) scale3d(1.015, 1.015, 1.015)`;
         });
         card.addEventListener('mouseleave', () => {
             card.style.transform = '';

@@ -20,7 +20,7 @@ class StockImageService
         }
 
         $results = $this->searchOpenverse($cleanQuery, $limit);
-        if (count($results) < 3) {
+        if (count($results) < $limit) {
             $wiki = $this->searchWikipedia($cleanQuery, $limit - count($results));
             $results = array_values(array_merge($results, $wiki));
         }
@@ -30,6 +30,9 @@ class StockImageService
         foreach ($results as $item) {
             $url = $item['url'] ?? '';
             if ($url === '' || isset($seen[$url])) {
+                continue;
+            }
+            if ($this->isIrrelevantTitle((string) ($item['title'] ?? ''))) {
                 continue;
             }
             $seen[$url] = true;
@@ -42,7 +45,7 @@ class StockImageService
         return $unique;
     }
 
-    public function autoPopulateForBusiness(Business $business, int $targetCount = 4): int
+    public function autoPopulateForBusiness(Business $business, int $targetCount = 6): int
     {
         if (app()->runningUnitTests()) {
             return 0;
@@ -52,22 +55,31 @@ class StockImageService
             return 0;
         }
 
-        $query = $this->buildSearchQuery($business);
-        $candidates = $this->search($query, 8);
-        if (empty($candidates) && $business->selectedTemplateConfig()) {
-            $candidates = $this->search($business->selectedTemplateConfig()['tagline'], 8);
+        $queries = $this->buildSearchQueries($business);
+        $candidates = [];
+        foreach ($queries as $q) {
+            $candidates = array_merge($candidates, $this->search($q, 6));
+            if (count($candidates) >= $targetCount * 2) {
+                break;
+            }
         }
 
+        $seen = [];
         $added = 0;
         $needed = $targetCount - $business->photos()->count();
         foreach ($candidates as $idx => $item) {
             if ($added >= $needed) {
                 break;
             }
-            $section = $idx === 0 ? 'hero' : ($idx === 1 ? 'about' : 'gallery');
+            $url = $item['url'] ?? '';
+            if ($url === '' || isset($seen[$url])) {
+                continue;
+            }
+            $seen[$url] = true;
+            $section = $idx === 0 ? 'hero' : ($idx === 1 ? 'about' : ($idx <= 3 ? 'projects' : 'gallery'));
             $saved = $this->downloadToBusiness(
                 $business,
-                $item['url'],
+                $url,
                 $item['title'] ?? $business->displayName(),
                 $section
             );
@@ -96,7 +108,7 @@ class StockImageService
             }
 
             $body = $res->body();
-            if (strlen($body) < 1500 || strlen($body) > 8 * 1024 * 1024) {
+            if (strlen($body) < 2500 || strlen($body) > 8 * 1024 * 1024) {
                 return null;
             }
 
@@ -127,7 +139,7 @@ class StockImageService
                 'quality' => 'high',
                 'orientation' => 'landscape',
                 'is_relevant' => true,
-                'relevance_reason' => 'Matched stock image',
+                'relevance_reason' => 'Matched visual photo',
             ];
 
             return $business->files()->create([
@@ -148,29 +160,66 @@ class StockImageService
         }
     }
 
-    protected function buildSearchQuery(Business $business): string
+    protected function buildSearchQueries(Business $business): array
     {
+        $queries = [];
         $tpl = $business->selectedTemplateConfig();
-        $parts = [];
+        $haystack = strtolower(
+            ($business->name ?? '') . ' ' .
+            ($business->notes ?? '') . ' ' .
+            $business->files->pluck('extracted_text')->implode(' ')
+        );
 
-        if ($business->notes) {
-            // Pull key words from notes for sharper visual matches
-            $cleanNotes = preg_replace('/[^a-zA-Z0-9\s]/', ' ', $business->notes) ?? '';
-            $words = array_slice(array_values(array_filter(explode(' ', $cleanNotes), fn ($w) => strlen($w) >= 4)), 0, 4);
-            if ($words) {
-                $parts[] = implode(' ', $words);
+        // Domain-specific visual keyword matching for sharp accuracy
+        $domainMap = [
+            'space|satellite|rocket|aerospace|orbit|launch' => ['space rocket launch', 'orbital satellite earth', 'aerospace engineering'],
+            'hotel|resort|suite|hospitality|villa' => ['luxury hotel suite interior', 'resort swimming pool', 'boutique hotel lobby'],
+            'restaurant|cafe|dining|bistro|food|kitchen|coffee|menu' => ['gourmet restaurant food', 'artisan cafe dining', 'chef plated dish'],
+            'clinic|hospital|medical|dental|doctor|health' => ['modern medical clinic', 'healthcare doctor consultation', 'wellness clinic interior'],
+            'salon|spa|beauty|yoga|massage' => ['luxury spa wellness interior', 'beauty salon aesthetic', 'yoga retreat studio'],
+            'gym|fitness|workout|athletic|sport' => ['modern fitness gym training', 'athlete gym interior', 'weightlifting workout'],
+            'real estate|property|architecture|interior|apartment' => ['modern luxury architecture', 'contemporary interior design', 'modern house exterior'],
+            'construction|builder|contractor|engineering' => ['modern building construction', 'architecture engineering site', 'commercial building'],
+            'fashion|clothing|boutique|apparel|store' => ['fashion boutique showroom', 'modern retail store interior', 'minimalist apparel'],
+            'ngo|charity|foundation|community|education|school|academy|coding|software|tech|saas' => ['modern technology workspace', 'software engineering team', 'digital innovation studio'],
+        ];
+
+        foreach ($domainMap as $pattern => $mappedQueries) {
+            if (preg_match('/\b(' . $pattern . ')\b/i', $haystack)) {
+                $queries = array_merge($queries, $mappedQueries);
+                break;
             }
         }
 
-        if ($business->name) {
-            $parts[] = $business->name;
+        if ($business->notes) {
+            $cleanNotes = preg_replace('/[^a-zA-Z0-9\s]/', ' ', $business->notes) ?? '';
+            $stopWords = ['with', 'from', 'that', 'this', 'your', 'have', 'company', 'business', 'best', 'services', 'located'];
+            $words = array_values(array_filter(explode(' ', strtolower($cleanNotes)), function ($w) use ($stopWords) {
+                return strlen($w) >= 4 && ! in_array($w, $stopWords, true);
+            }));
+            if (count($words) >= 2) {
+                $queries[] = implode(' ', array_slice($words, 0, 3));
+            }
         }
 
         if ($tpl) {
-            $parts[] = $tpl['category'];
+            $queries[] = str_replace(['&', ','], ' ', $tpl['tagline']);
         }
 
-        return trim(implode(' ', array_slice($parts, 0, 2))) ?: 'modern business office';
+        if ($business->name) {
+            $queries[] = $business->name . ($tpl ? ' ' . $tpl['category'] : '');
+        }
+
+        return array_values(array_unique(array_filter($queries))) ?: ['modern workspace architecture'];
+    }
+
+    protected function isIrrelevantTitle(string $title): bool
+    {
+        if ($title === '') {
+            return false;
+        }
+
+        return (bool) preg_match('/\b(logo|icon|flag|map|diagram|chart|graph|signature|seal|coat of arms|portrait|headshot|bezos|musk|biography|screenshot)\b/i', $title);
     }
 
     protected function searchOpenverse(string $query, int $limit): array
@@ -181,7 +230,7 @@ class StockImageService
                 ->withoutVerifying()
                 ->get('https://api.openverse.org/v1/images/', [
                     'q' => $query,
-                    'page_size' => min(15, max(6, $limit * 2)),
+                    'page_size' => min(18, max(8, $limit * 2)),
                     'mature' => 'false',
                 ]);
 
@@ -196,6 +245,10 @@ class StockImageService
                     continue;
                 }
                 if (! preg_match('/\.(jpe?g|png|webp)(\?|$)/i', $url)) {
+                    continue;
+                }
+                $width = (int) ($row['width'] ?? 0);
+                if ($width > 0 && $width < 500) {
                     continue;
                 }
                 $out[] = [
@@ -222,7 +275,7 @@ class StockImageService
                     'action' => 'query',
                     'generator' => 'search',
                     'gsrsearch' => $query,
-                    'gsrlimit' => min(10, max(5, $limit * 2)),
+                    'gsrlimit' => min(12, max(6, $limit * 2)),
                     'prop' => 'pageimages',
                     'pithumbsize' => 1200,
                     'format' => 'json',

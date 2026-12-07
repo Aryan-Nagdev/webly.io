@@ -10,6 +10,6 @@ class LandingController extends Controller
             return redirect()->route('dashboard');
         }
 
-        return view('landing');
+        return view('auth.login');
     }
 }

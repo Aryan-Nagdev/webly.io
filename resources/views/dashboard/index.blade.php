@@ -24,8 +24,51 @@
             </div>
         </div>
 
-        {{-- Interactive Studio Template & Visual Switcher --}}
-        @php $heroTemplates = array_values(\App\Support\WebsiteTemplates::all()); @endphp
+        {{-- Interactive Sample Generated Site Ad/Showcase Switcher --}}
+        @php
+            $showcaseSlides = [
+                [
+                    'key' => 'saas-dark',
+                    'domain' => 'skyroot-space.netlify.app',
+                    'badge' => 'Launch Your Website in 5 Min',
+                    'title' => 'Nebula Tech Showcase',
+                    'tagline' => 'AI reads your PDFs, finds visuals & builds interactive 3D sections automatically.',
+                    'icon' => 'bi-rocket-takeoff-fill',
+                    'chip' => 'Space & Tech Demo',
+                    'gradient' => 'linear-gradient(135deg, #070b19 0%, #312e81 55%, #06b6d4 100%)',
+                ],
+                [
+                    'key' => 'hotel-luxury',
+                    'domain' => 'grand-palace-stay.netlify.app',
+                    'badge' => 'Zero Coding · Live on Any Device',
+                    'title' => 'Grand Heritage Hotels',
+                    'tagline' => 'Luxury room galleries, concierge forms & custom champagne-navy design.',
+                    'icon' => 'bi-building-fill',
+                    'chip' => 'Hospitality Demo',
+                    'gradient' => 'linear-gradient(135deg, #0c1b2a 0%, #1c3144 55%, #b47d24 100%)',
+                ],
+                [
+                    'key' => 'restaurant-warm',
+                    'domain' => 'saffron-ember.netlify.app',
+                    'badge' => 'PDF Menu → Instant Digital Menu',
+                    'title' => 'Saffron & Ember Cafe',
+                    'tagline' => 'Upload a PDF menu & photos—get searchable dishes, prices & table booking.',
+                    'icon' => 'bi-cup-hot-fill',
+                    'chip' => 'Dining Demo',
+                    'gradient' => 'linear-gradient(135deg, #7f1d1d 0%, #9b1c1c 55%, #d97706 100%)',
+                ],
+                [
+                    'key' => 'creative-portfolio',
+                    'domain' => 'studio-prism.netlify.app',
+                    'badge' => 'Independent Cloud Hosting',
+                    'title' => 'Studio Prism Agency',
+                    'tagline' => 'Bold 3D portfolio cards, client inquiries & one-click live publishing.',
+                    'icon' => 'bi-stars',
+                    'chip' => 'Creator Studio Demo',
+                    'gradient' => 'linear-gradient(135deg, #0c0a0f 0%, #6d28d9 55%, #f43f5e 100%)',
+                ],
+            ];
+        @endphp
         <div class="dash-hero-preview" id="dashPreviewSwitcher">
             <div class="browser-bar" style="border-radius: 10px 10px 0 0; margin: -1.15rem -1.15rem 0.9rem; display: flex; align-items: center; justify-content: space-between;">
                 <div style="display: flex; align-items: center; gap: 0.65rem;">
@@ -34,38 +77,45 @@
                         <div class="browser-dot"></div>
                         <div class="browser-dot"></div>
                     </div>
-                    <div class="browser-url" id="dashSwitchUrl">{{ $heroTemplates[0]['key'] ?? 'nebula-tech' }}.netlify.app</div>
+                    <div class="browser-url" id="dashSwitchUrl">{{ $showcaseSlides[0]['domain'] }}</div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.35rem;">
-                    <button type="button" class="dash-switch-btn" onclick="switchDashTemplate(-1)" aria-label="Previous template">&#10094;</button>
-                    <button type="button" class="dash-switch-btn" onclick="switchDashTemplate(1)" aria-label="Next template">&#10095;</button>
+                    <button type="button" class="dash-switch-btn" onclick="switchDashTemplate(-1)" aria-label="Previous showcase">&#10094;</button>
+                    <button type="button" class="dash-switch-btn" onclick="switchDashTemplate(1)" aria-label="Next showcase">&#10095;</button>
                 </div>
             </div>
 
-            <div class="dash-switch-stage" id="dashSwitchStage" style="background: {{ $heroTemplates[0]['preview_gradient'] ?? 'linear-gradient(135deg,#0f172a,#4f46e5)' }};">
+            <div class="dash-switch-stage" id="dashSwitchStage" style="background: {{ $showcaseSlides[0]['gradient'] }};">
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
-                    <span class="template-mock-pill" id="dashSwitchCategory">{{ $heroTemplates[0]['tagline'] ?? 'Template Preview' }}</span>
-                    <span style="font-size: 0.7rem; color: rgba(255,255,255,0.8); font-weight: 600;" id="dashSwitchFont">{{ $heroTemplates[0]['theme']['font_heading'] ?? 'Space Grotesk' }}</span>
+                    <span class="template-mock-pill" id="dashSwitchCategory">{{ $showcaseSlides[0]['badge'] }}</span>
+                    <span style="font-size: 0.68rem; color: rgba(255,255,255,0.85); font-weight: 700;" id="dashSwitchFont">{{ $showcaseSlides[0]['chip'] }}</span>
                 </div>
-                <div style="margin: 0.85rem 0;">
-                    <div id="dashSwitchName" style="font-family: var(--font-display); font-size: 1.3rem; font-weight: 700; color: #fff; line-height: 1.15;">{{ $heroTemplates[0]['name'] ?? 'Grand Heritage' }}</div>
-                    <div id="dashSwitchDesc" style="font-size: 0.76rem; color: rgba(255,255,255,0.82); margin-top: 0.3rem; line-height: 1.45;">{{ $heroTemplates[0]['description'] ?? '' }}</div>
+                <div class="dash-switch-visual">
+                    <div>
+                        <div id="dashSwitchName" style="font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; color: #fff; line-height: 1.15;">{{ $showcaseSlides[0]['title'] }}</div>
+                        <div id="dashSwitchDesc" style="font-size: 0.74rem; color: rgba(255,255,255,0.86); margin-top: 0.3rem; line-height: 1.4;">{{ $showcaseSlides[0]['tagline'] }}</div>
+                    </div>
+                    <div class="dash-switch-mockimg">
+                        <i class="bi {{ $showcaseSlides[0]['icon'] }}" id="dashSwitchIcon" style="font-size: 1.5rem;"></i>
+                        <span>Sample Site UI</span>
+                    </div>
                 </div>
                 <div class="tpl-mini-cards">
                     <div class="tpl-mini-card"></div>
                     <div class="tpl-mini-card"></div>
                     <div class="tpl-mini-card"></div>
                 </div>
+                <div class="dash-switch-progress" id="dashSwitchProgress"></div>
             </div>
 
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.85rem;">
                 <div style="display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;" id="dashSwitchDots">
-                    @foreach(array_slice($heroTemplates, 0, 6) as $sIdx => $sTpl)
-                        <button type="button" class="dash-switch-dot {{ $sIdx === 0 ? 'active' : '' }}" onclick="setDashTemplate({{ $sIdx }})" title="{{ $sTpl['name'] }}"></button>
+                    @foreach($showcaseSlides as $sIdx => $sTpl)
+                        <button type="button" class="dash-switch-dot {{ $sIdx === 0 ? 'active' : '' }}" onclick="setDashTemplate({{ $sIdx }})" title="{{ $sTpl['title'] }}"></button>
                     @endforeach
                 </div>
-                <a class="btn-primary" id="dashSwitchCta" href="{{ route('businesses.create', ['template' => $heroTemplates[0]['key'] ?? '']) }}" style="font-size: 0.74rem; padding: 0.38rem 0.85rem;">
-                    Use Style <i class="bi bi-arrow-right"></i>
+                <a class="btn-primary" id="dashSwitchCta" href="{{ route('businesses.create', ['template' => $showcaseSlides[0]['key']]) }}" style="font-size: 0.74rem; padding: 0.38rem 0.85rem;">
+                    Build Like This <i class="bi bi-arrow-right"></i>
                 </a>
             </div>
         </div>
@@ -300,36 +350,49 @@
 @section('scripts')
 <script>
 (function initDashSwitcher() {
-    const items = @json(array_slice(array_values(\App\Support\WebsiteTemplates::all()), 0, 6));
+    const items = @json($showcaseSlides);
     if (!items.length) return;
     const baseCreateUrl = "{{ route('businesses.create') }}";
     let idx = 0;
     let paused = false;
 
+    function restartProgress() {
+        const bar = document.getElementById('dashSwitchProgress');
+        if (!bar) return;
+        bar.style.transition = 'none';
+        bar.style.width = '0%';
+        void bar.offsetWidth;
+        bar.style.transition = 'width 3.7s linear';
+        bar.style.width = '100%';
+    }
+
     function render(nextIdx) {
         idx = (nextIdx + items.length) % items.length;
-        const tpl = items[idx];
+        const slide = items[idx];
         const stage = document.getElementById('dashSwitchStage');
         const urlEl = document.getElementById('dashSwitchUrl');
         const catEl = document.getElementById('dashSwitchCategory');
         const fontEl = document.getElementById('dashSwitchFont');
         const nameEl = document.getElementById('dashSwitchName');
         const descEl = document.getElementById('dashSwitchDesc');
+        const iconEl = document.getElementById('dashSwitchIcon');
         const ctaEl = document.getElementById('dashSwitchCta');
 
         if (stage) {
             stage.style.opacity = '0.78';
             stage.style.transform = 'scale(0.985)';
             setTimeout(() => {
-                stage.style.background = tpl.preview_gradient;
-                if (urlEl) urlEl.textContent = tpl.key + '.netlify.app';
-                if (catEl) catEl.textContent = tpl.tagline;
-                if (fontEl) fontEl.textContent = (tpl.theme && tpl.theme.font_heading) || '';
-                if (nameEl) nameEl.textContent = tpl.name;
-                if (descEl) descEl.textContent = tpl.description;
-                if (ctaEl) ctaEl.href = baseCreateUrl + '?template=' + encodeURIComponent(tpl.key);
+                stage.style.background = slide.gradient;
+                if (urlEl) urlEl.textContent = slide.domain;
+                if (catEl) catEl.textContent = slide.badge;
+                if (fontEl) fontEl.textContent = slide.chip;
+                if (nameEl) nameEl.textContent = slide.title;
+                if (descEl) descEl.textContent = slide.tagline;
+                if (iconEl) iconEl.className = 'bi ' + slide.icon;
+                if (ctaEl) ctaEl.href = baseCreateUrl + '?template=' + encodeURIComponent(slide.key);
                 stage.style.opacity = '1';
                 stage.style.transform = 'scale(1)';
+                restartProgress();
             }, 140);
         }
 
@@ -346,6 +409,7 @@
         box.addEventListener('mouseenter', () => { paused = true; });
         box.addEventListener('mouseleave', () => { paused = false; });
     }
+    restartProgress();
     setInterval(() => { if (!paused) render(idx + 1); }, 3800);
 })();
 </script>

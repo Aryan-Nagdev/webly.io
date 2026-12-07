@@ -114,6 +114,7 @@ class WebsiteGenerator
                 ],
             ]);
 
+            $photoIds = $business->photos()->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
             $existingKeys = [];
             foreach (self::SECTION_ORDER as $index => $key) {
                 $raw = $incoming->get($key);
@@ -122,6 +123,21 @@ class WebsiteGenerator
                 }
 
                 $content = $this->normalizeSectionContent($raw);
+
+                // Ensure image-rich sections automatically receive business photos when AI omitted image_ids
+                if (empty($content['image_ids']) && ! empty($photoIds)) {
+                    if ($key === 'home') {
+                        $content['image_ids'] = array_slice($photoIds, 0, 4);
+                    } elseif ($key === 'about') {
+                        $content['image_ids'] = [count($photoIds) > 1 ? $photoIds[1] : $photoIds[0]];
+                    } elseif ($key === 'gallery') {
+                        $content['image_ids'] = $photoIds;
+                    } elseif (in_array($key, ['services', 'products', 'projects', 'rooms'], true)) {
+                        $offset = count($photoIds) > 2 ? array_slice($photoIds, 1) : $photoIds;
+                        $content['image_ids'] = array_slice($offset, 0, 6);
+                    }
+                }
+
                 $existingKeys[] = $key;
 
                 WebsiteSection::updateOrCreate(
@@ -630,7 +646,7 @@ PROMPT;
         }
 
         if ($business->photos()->count() === 0) {
-            $this->stockImages->autoPopulateForBusiness($business, 4);
+            $this->stockImages->autoPopulateForBusiness($business, 6);
         }
     }
 }
