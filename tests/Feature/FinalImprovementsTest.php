@@ -345,4 +345,74 @@ class FinalImprovementsTest extends TestCase
             ->assertOk()
             ->assertDontSee('<img src=', false);
     }
+
+    public function test_stock_image_verification_accepts_matching_images_and_rejects_mismatched_ones(): void
+    {
+        Storage::fake('local');
+
+        $fakeImageBytes = str_repeat('JFIF_BINARY_BYTES_', 300); // > 3000 bytes
+        $visionCalls = 0;
+
+        Http::fake(function ($request) use ($fakeImageBytes, &$visionCalls) {
+            $url = $request->url();
+
+            if (str_contains($url, 'api.openverse.org')) {
+                return Http::response([
+                    'results' => [
+                        ['url' => 'https://cdn.example.com/random-teacher.jpg', 'title' => 'Lecture hall', 'width' => 1200],
+                        ['url' => 'https://cdn.example.com/rocket-launch.jpg', 'title' => 'Orbital rocket launch', 'width' => 1200],
+                    ],
+                ], 200);
+            }
+
+            if (str_contains($url, 'en.wikipedia.org')) {
+                return Http::response(['query' => ['pages' => []]], 200);
+            }
+
+            if (str_contains($url, 'cdn.example.com/')) {
+                return Http::response($fakeImageBytes, 200, ['Content-Type' => 'image/jpeg']);
+            }
+
+            if (str_contains($url, 'generativelanguage.googleapis.com')) {
+                $body = $request->body();
+                if (str_contains($body, 'stock photo search queries')) {
+                    return Http::response([
+                        'candidates' => [[
+                            'content' => ['parts' => [['text' => json_encode(['queries' => ['SpaceX rocket launch']])]]],
+                        ]],
+                    ]);
+                }
+
+                // First vision check = teacher (reject); second vision check = rocket (accept)
+                $visionCalls++;
+                $verdict = $visionCalls === 1
+                    ? ['verified_match' => false, 'reason' => 'Unrelated classroom teacher portrait']
+                    : ['verified_match' => true, 'reason' => 'Matches aerospace company', 'description' => 'Orbital rocket launch pad', 'recommended_section' => 'hero'];
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => json_encode($verdict)]]],
+                    ]],
+                ]);
+            }
+
+            return Http::response('', 404);
+        });
+
+        $user = User::factory()->create();
+        $business = $user->businesses()->create([
+            'name' => 'SpaceX',
+            'notes' => 'Orbital rockets and spacecraft.',
+            'selected_template' => 'education-academy',
+            'status' => 'collected',
+        ]);
+
+        $added = app(\App\Services\StockImageService::class)->autoPopulateVerifiedForBusiness($business, 4, true);
+
+        $this->assertSame(1, $added);
+        $this->assertSame(1, $business->photos()->count());
+        $saved = $business->photos()->first();
+        $this->assertStringContainsString('Orbital rocket launch pad', $saved->extracted_text);
+        $this->assertStringNotContainsString('teacher', strtolower($saved->extracted_text));
+    }
 }

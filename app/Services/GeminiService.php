@@ -144,7 +144,7 @@ class GeminiService
         throw new GeminiException('AI returned an empty response. Please try again.');
     }
 
-    public function describeImage(string $absolutePath, string $mime, string $instruction): string
+    public function describeImage(string $absolutePath, string $mime, string $instruction, bool $jsonMode = false): string
     {
         if (! file_exists($absolutePath) || ! is_file($absolutePath)) {
             throw new GeminiException('The uploaded image could not be read from disk.');
@@ -158,7 +158,7 @@ class GeminiService
         return $this->generateText($instruction, [[
             'mime' => $mime ?: 'image/jpeg',
             'data' => base64_encode($bytes),
-        ]]);
+        ]], false, null, $jsonMode);
     }
 
     public function describePdf(string $absolutePath, string $instruction, bool $jsonMode = true): string

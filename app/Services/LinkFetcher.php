@@ -80,6 +80,7 @@ class LinkFetcher
                 'title' => $this->extractTitle($body),
                 'description' => $this->extractMeta($body, 'description'),
                 'json_ld' => $this->extractJsonLd($body),
+                'images' => $this->extractImages($body, $finalUrl ?: $url),
                 'text' => $this->extractVisibleText($body),
                 'error' => null,
             ];
@@ -173,6 +174,52 @@ class LinkFetcher
         $text = preg_replace('/\s+/', ' ', $text) ?? $text;
 
         return Str::limit(trim($text), 8000, '…');
+    }
+
+    protected function extractImages(string $html, string $baseUrl): array
+    {
+        $found = [];
+        foreach (['og:image', 'twitter:image'] as $metaName) {
+            $img = $this->extractMeta($html, $metaName);
+            if ($img) {
+                $found[] = $img;
+            }
+        }
+
+        if (preg_match_all('/<img[^>]+src=["\']([^"\']+)["\']/i', $html, $matches)) {
+            foreach (array_slice($matches[1], 0, 12) as $src) {
+                $found[] = $src;
+            }
+        }
+
+        $parsedBase = parse_url($baseUrl);
+        $origin = ($parsedBase['scheme'] ?? 'https') . '://' . ($parsedBase['host'] ?? '');
+        $out = [];
+        foreach ($found as $raw) {
+            $raw = html_entity_decode(trim($raw), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if ($raw === '' || str_starts_with($raw, 'data:')) {
+                continue;
+            }
+            if (str_starts_with($raw, '//')) {
+                $raw = 'https:' . $raw;
+            } elseif (str_starts_with($raw, '/') && $origin !== '://') {
+                $raw = $origin . $raw;
+            }
+            if (! str_starts_with($raw, 'https://') || preg_match('/\.(svg|ico)(\?|$)/i', $raw)) {
+                continue;
+            }
+            if (preg_match('/(logo|favicon|icon|avatar|pixel|tracker|badge)/i', $raw)) {
+                continue;
+            }
+            if (! in_array($raw, $out, true) && $this->isPublicUrl($raw)) {
+                $out[] = $raw;
+            }
+            if (count($out) >= 6) {
+                break;
+            }
+        }
+
+        return $out;
     }
 
     protected function failure(string $url, string $error): array

@@ -12,6 +12,8 @@ use Throwable;
 
 class StockImageService
 {
+    public function __construct(protected GeminiService $gemini) {}
+
     public function search(string $query, int $limit = 8): array
     {
         $cleanQuery = trim(preg_replace('/\s+/', ' ', $query) ?? '');
@@ -45,9 +47,13 @@ class StockImageService
         return $unique;
     }
 
-    public function autoPopulateForBusiness(Business $business, int $targetCount = 6): int
+    /**
+     * Find real image candidates for the business and strictly verify every candidate
+     * with AI Vision before attaching it. Any mismatched/fake/unrelated image is rejected.
+     */
+    public function autoPopulateVerifiedForBusiness(Business $business, int $targetCount = 4, bool $allowInTests = false): int
     {
-        if (app()->runningUnitTests()) {
+        if (! $allowInTests && app()->runningUnitTests()) {
             return 0;
         }
 
@@ -55,34 +61,27 @@ class StockImageService
             return 0;
         }
 
-        $queries = $this->buildSearchQueries($business);
-        $candidates = [];
-        foreach ($queries as $q) {
-            $candidates = array_merge($candidates, $this->search($q, 6));
-            if (count($candidates) >= $targetCount * 2) {
-                break;
-            }
-        }
+        $context = $this->buildBusinessContext($business);
+        $candidates = $this->collectCandidateUrls($business, $context);
 
         $seen = [];
         $added = 0;
+        $checked = 0;
         $needed = $targetCount - $business->photos()->count();
-        foreach ($candidates as $idx => $item) {
-            if ($added >= $needed) {
+
+        foreach ($candidates as $item) {
+            if ($added >= $needed || $checked >= 12) {
                 break;
             }
+
             $url = $item['url'] ?? '';
             if ($url === '' || isset($seen[$url])) {
                 continue;
             }
             $seen[$url] = true;
-            $section = $idx === 0 ? 'hero' : ($idx === 1 ? 'about' : ($idx <= 3 ? 'projects' : 'gallery'));
-            $saved = $this->downloadToBusiness(
-                $business,
-                $url,
-                $item['title'] ?? $business->displayName(),
-                $section
-            );
+            $checked++;
+
+            $saved = $this->downloadAndVerifyForBusiness($business, $url, $context, (string) ($item['title'] ?? ''));
             if ($saved) {
                 $added++;
             }
@@ -91,12 +90,256 @@ class StockImageService
         return $added;
     }
 
+    public function downloadAndVerifyForBusiness(
+        Business $business,
+        string $imageUrl,
+        string $businessContext,
+        string $fallbackTitle = ''
+    ): ?BusinessFile {
+        $downloaded = $this->downloadBytes($imageUrl);
+        if (! $downloaded) {
+            return null;
+        }
+
+        $tmpPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'verify_' . Str::random(10) . '.' . $downloaded['ext'];
+        file_put_contents($tmpPath, $downloaded['body']);
+
+        try {
+            $prompt = <<<PROMPT
+Verify whether this image authentically matches this real business before putting it on their public website.
+
+Business Context:
+{$businessContext}
+
+Strict Verification Rules:
+- Return verified_match = true ONLY if the image clearly and genuinely represents this exact business, its real products/services, environment, or industry.
+- Return verified_match = false if:
+  * It is a random portrait/person/teacher/speaker unrelated to this business.
+  * It belongs to a different industry (e.g., classroom/education photo for an aerospace/restaurant/hotel company).
+  * It is a blurry graphic, meme, text slide, chart, map, or irrelevant logo/watermark.
+
+Return JSON only:
+{
+  "verified_match": true,
+  "reason": "short clear reason",
+  "description": "factual description of what is in this photo",
+  "recommended_section": "hero|about|services|products|projects|rooms|gallery"
+}
+PROMPT;
+
+            $raw = $this->gemini->describeImage($tmpPath, $downloaded['mime'], $prompt, true);
+            $verdict = $this->gemini->decodeJson($raw);
+
+            if (($verdict['verified_match'] ?? false) !== true) {
+                Log::info('Stock image rejected by AI Vision verification', [
+                    'business' => $business->name,
+                    'url' => $imageUrl,
+                    'reason' => $verdict['reason'] ?? 'Unmatched',
+                ]);
+                return null;
+            }
+
+            $section = (string) ($verdict['recommended_section'] ?? 'gallery');
+            if (! in_array($section, ['hero', 'about', 'services', 'products', 'projects', 'rooms', 'gallery'], true)) {
+                $section = 'gallery';
+            }
+
+            $description = trim((string) ($verdict['description'] ?? $fallbackTitle));
+            $filename = Str::slug(Str::limit($description ?: ($business->name ?: 'photo'), 40, '')) ?: 'photo';
+            $originalName = $filename . '-' . Str::lower(Str::random(4)) . '.' . $downloaded['ext'];
+            $path = 'businesses/' . $business->id . '/photo/' . Str::uuid() . '.' . $downloaded['ext'];
+
+            Storage::disk('local')->put($path, $downloaded['body']);
+
+            $meta = [
+                'caption' => $description ?: $business->displayName(),
+                'description' => $description ?: 'Verified business photo',
+                'detected_text' => '',
+                'recommended_section' => $section,
+                'quality' => 'high',
+                'orientation' => 'landscape',
+                'is_relevant' => true,
+                'relevance_reason' => (string) ($verdict['reason'] ?? 'Verified by AI Vision'),
+            ];
+
+            return $business->files()->create([
+                'category' => 'photo',
+                'original_name' => $originalName,
+                'disk' => 'local',
+                'path' => $path,
+                'mime' => $downloaded['mime'],
+                'size' => strlen($downloaded['body']),
+                'extracted_text' => json_encode($meta),
+                'extraction_status' => 'complete',
+                'is_relevant' => true,
+                'user_decision' => 'auto',
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('Image verification skipped due to error: ' . $e->getMessage(), ['url' => $imageUrl]);
+            return null;
+        } finally {
+            @unlink($tmpPath);
+        }
+    }
+
     public function downloadToBusiness(
         Business $business,
         string $imageUrl,
         string $title = '',
         string $recommendedSection = 'gallery'
     ): ?BusinessFile {
+        $downloaded = $this->downloadBytes($imageUrl);
+        if (! $downloaded) {
+            return null;
+        }
+
+        $filename = Str::slug(Str::limit($title ?: 'photo', 40, '')) ?: 'photo';
+        $originalName = $filename . '-' . Str::lower(Str::random(4)) . '.' . $downloaded['ext'];
+        $path = 'businesses/' . $business->id . '/photo/' . Str::uuid() . '.' . $downloaded['ext'];
+
+        Storage::disk('local')->put($path, $downloaded['body']);
+
+        $meta = [
+            'caption' => $title ?: $business->displayName(),
+            'description' => $title ?: 'Business visual',
+            'detected_text' => '',
+            'recommended_section' => $recommendedSection,
+            'quality' => 'high',
+            'orientation' => 'landscape',
+            'is_relevant' => true,
+            'relevance_reason' => 'Selected by user',
+        ];
+
+        return $business->files()->create([
+            'category' => 'photo',
+            'original_name' => $originalName,
+            'disk' => 'local',
+            'path' => $path,
+            'mime' => $downloaded['mime'],
+            'size' => strlen($downloaded['body']),
+            'extracted_text' => json_encode($meta),
+            'extraction_status' => 'complete',
+            'is_relevant' => true,
+            'user_decision' => 'use',
+        ]);
+    }
+
+    protected function collectCandidateUrls(Business $business, string $context): array
+    {
+        $candidates = [];
+
+        // 1. Official website images scraped by LinkFetcher (highest accuracy)
+        foreach ($business->collected_information['fetched_links'] ?? [] as $link) {
+            foreach ($link['images'] ?? [] as $imgUrl) {
+                $candidates[] = [
+                    'url' => $imgUrl,
+                    'title' => $link['title'] ?? $business->displayName(),
+                ];
+            }
+        }
+
+        // 2. AI-generated visual search queries based strictly on actual business context (never template tagline)
+        $queries = $this->generateVisualQueries($business, $context);
+        foreach ($queries as $q) {
+            $candidates = array_merge($candidates, $this->search($q, 4));
+            if (count($candidates) >= 14) {
+                break;
+            }
+        }
+
+        return $candidates;
+    }
+
+    protected function generateVisualQueries(Business $business, string $context): array
+    {
+        try {
+            $prompt = <<<PROMPT
+Generate 3 concise, concrete stock photo search queries (2 to 4 words each) for this exact business so we can find accurate real-world photographs.
+Do NOT include unrelated topics. Focus on the real physical products, environment, or industry of this business.
+
+Business Context:
+{$context}
+
+Return JSON only:
+{"queries": ["query 1", "query 2", "query 3"]}
+PROMPT;
+
+            $json = $this->gemini->generateJson($prompt);
+            $queries = array_values(array_filter(array_map(
+                fn ($q) => is_string($q) ? trim($q) : '',
+                $json['queries'] ?? []
+            )));
+
+            if (! empty($queries)) {
+                return array_slice($queries, 0, 4);
+            }
+        } catch (Throwable) {
+            // Fall back to deterministic keyword extraction
+        }
+
+        return $this->fallbackQueries($business);
+    }
+
+    protected function fallbackQueries(Business $business): array
+    {
+        $queries = [];
+        $haystack = strtolower(
+            ($business->name ?? '') . ' ' .
+            ($business->notes ?? '') . ' ' .
+            $business->files->where('category', '!=', 'photo')->pluck('extracted_text')->implode(' ')
+        );
+
+        $domainMap = [
+            'spacex|space|satellite|rocket|aerospace|orbit|launch' => ['space rocket launch', 'orbital satellite earth', 'aerospace engineering'],
+            'hotel|resort|suite|hospitality|villa' => ['luxury hotel suite interior', 'resort swimming pool', 'boutique hotel lobby'],
+            'restaurant|cafe|dining|bistro|food|kitchen|coffee|menu' => ['gourmet restaurant food', 'artisan cafe dining', 'chef plated dish'],
+            'clinic|hospital|medical|dental|doctor|health' => ['modern medical clinic', 'healthcare doctor consultation', 'wellness clinic interior'],
+            'salon|spa|beauty|yoga|massage' => ['luxury spa wellness interior', 'beauty salon aesthetic', 'yoga retreat studio'],
+            'gym|fitness|workout|athletic|sport' => ['modern fitness gym training', 'athlete gym interior', 'weightlifting workout'],
+            'real estate|property|architecture|interior|apartment' => ['modern luxury architecture', 'contemporary interior design', 'modern house exterior'],
+            'construction|builder|contractor|engineering' => ['modern building construction', 'architecture engineering site', 'commercial building'],
+            'fashion|clothing|boutique|apparel|store' => ['fashion boutique showroom', 'modern retail store interior', 'minimalist apparel'],
+            'coding|software|tech|saas|ai|developer' => ['modern technology workspace', 'software engineering office', 'digital innovation studio'],
+        ];
+
+        foreach ($domainMap as $pattern => $mappedQueries) {
+            if (preg_match('/(' . $pattern . ')/i', $haystack)) {
+                $queries = array_merge($queries, $mappedQueries);
+                break;
+            }
+        }
+
+        if ($business->name) {
+            $queries[] = trim($business->name . ' ' . ($business->city ?: ''));
+        }
+
+        return array_values(array_unique(array_filter($queries)));
+    }
+
+    protected function buildBusinessContext(Business $business): string
+    {
+        $parts = array_filter([
+            $business->name ? 'Business Name: ' . $business->name : null,
+            $business->city ? 'Location: ' . $business->city : null,
+            $business->notes ? 'Business Notes: ' . mb_substr($business->notes, 0, 800) : null,
+            ! empty($business->collected_information['ai_summary']) ? 'Summary: ' . $business->collected_information['ai_summary'] : null,
+        ]);
+
+        $docSnippet = $business->files
+            ->where('category', '!=', 'photo')
+            ->pluck('extracted_text')
+            ->filter()
+            ->map(fn ($t) => mb_substr((string) $t, 0, 500))
+            ->implode("\n");
+        if ($docSnippet !== '') {
+            $parts[] = 'Document Excerpts: ' . mb_substr($docSnippet, 0, 1000);
+        }
+
+        return implode("\n", $parts) ?: 'Business website';
+    }
+
+    protected function downloadBytes(string $imageUrl): ?array
+    {
         try {
             $res = Http::timeout(15)
                 ->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])
@@ -108,7 +351,7 @@ class StockImageService
             }
 
             $body = $res->body();
-            if (strlen($body) < 2500 || strlen($body) > 8 * 1024 * 1024) {
+            if (strlen($body) < 3000 || strlen($body) > 8 * 1024 * 1024) {
                 return null;
             }
 
@@ -124,93 +367,14 @@ class StockImageService
                 return null;
             }
 
-            $ext = $extMap[$contentType];
-            $filename = Str::slug(Str::limit($title ?: 'photo', 40, '')) ?: 'photo';
-            $originalName = $filename . '-' . Str::lower(Str::random(4)) . '.' . $ext;
-            $path = 'businesses/' . $business->id . '/photo/' . Str::uuid() . '.' . $ext;
-
-            Storage::disk('local')->put($path, $body);
-
-            $meta = [
-                'caption' => $title ?: $business->displayName(),
-                'description' => $title ?: 'Business visual',
-                'detected_text' => '',
-                'recommended_section' => $recommendedSection,
-                'quality' => 'high',
-                'orientation' => 'landscape',
-                'is_relevant' => true,
-                'relevance_reason' => 'Matched visual photo',
-            ];
-
-            return $business->files()->create([
-                'category' => 'photo',
-                'original_name' => $originalName,
-                'disk' => 'local',
-                'path' => $path,
+            return [
+                'body' => $body,
                 'mime' => $contentType,
-                'size' => strlen($body),
-                'extracted_text' => json_encode($meta),
-                'extraction_status' => 'complete',
-                'is_relevant' => true,
-                'user_decision' => 'auto',
-            ]);
-        } catch (Throwable $e) {
-            Log::warning('Stock image download failed: ' . $e->getMessage(), ['url' => $imageUrl]);
+                'ext' => $extMap[$contentType],
+            ];
+        } catch (Throwable) {
             return null;
         }
-    }
-
-    protected function buildSearchQueries(Business $business): array
-    {
-        $queries = [];
-        $tpl = $business->selectedTemplateConfig();
-        $haystack = strtolower(
-            ($business->name ?? '') . ' ' .
-            ($business->notes ?? '') . ' ' .
-            $business->files->pluck('extracted_text')->implode(' ')
-        );
-
-        // Domain-specific visual keyword matching for sharp accuracy
-        $domainMap = [
-            'spacex|space|satellite|rocket|aerospace|orbit|launch' => ['space rocket launch', 'orbital satellite earth', 'aerospace engineering'],
-            'hotel|resort|suite|hospitality|villa' => ['luxury hotel suite interior', 'resort swimming pool', 'boutique hotel lobby'],
-            'restaurant|cafe|dining|bistro|food|kitchen|coffee|menu' => ['gourmet restaurant food', 'artisan cafe dining', 'chef plated dish'],
-            'clinic|hospital|medical|dental|doctor|health' => ['modern medical clinic', 'healthcare doctor consultation', 'wellness clinic interior'],
-            'salon|spa|beauty|yoga|massage' => ['luxury spa wellness interior', 'beauty salon aesthetic', 'yoga retreat studio'],
-            'gym|fitness|workout|athletic|sport' => ['modern fitness gym training', 'athlete gym interior', 'weightlifting workout'],
-            'real estate|property|architecture|interior|apartment' => ['modern luxury architecture', 'contemporary interior design', 'modern house exterior'],
-            'construction|builder|contractor|engineering' => ['modern building construction', 'architecture engineering site', 'commercial building'],
-            'fashion|clothing|boutique|apparel|store' => ['fashion boutique showroom', 'modern retail store interior', 'minimalist apparel'],
-            'ngo|charity|foundation|community|education|school|academy|coding|software|tech|saas' => ['modern technology workspace', 'software engineering team', 'digital innovation studio'],
-        ];
-
-        foreach ($domainMap as $pattern => $mappedQueries) {
-            if (preg_match('/\b(' . $pattern . ')\b/i', $haystack)) {
-                $queries = array_merge($queries, $mappedQueries);
-                break;
-            }
-        }
-
-        if ($business->notes) {
-            $cleanNotes = preg_replace('/[^a-zA-Z0-9\s]/', ' ', $business->notes) ?? '';
-            $stopWords = ['with', 'from', 'that', 'this', 'your', 'have', 'company', 'business', 'best', 'services', 'located'];
-            $words = array_values(array_filter(explode(' ', strtolower($cleanNotes)), function ($w) use ($stopWords) {
-                return strlen($w) >= 4 && ! in_array($w, $stopWords, true);
-            }));
-            if (count($words) >= 2) {
-                $queries[] = implode(' ', array_slice($words, 0, 3));
-            }
-        }
-
-        if ($tpl) {
-            $queries[] = str_replace(['&', ','], ' ', $tpl['tagline']);
-        }
-
-        if ($business->name) {
-            $queries[] = $business->name . ($tpl ? ' ' . $tpl['category'] : '');
-        }
-
-        return array_values(array_unique(array_filter($queries))) ?: ['modern workspace architecture'];
     }
 
     protected function isIrrelevantTitle(string $title): bool
@@ -219,7 +383,7 @@ class StockImageService
             return false;
         }
 
-        return (bool) preg_match('/\b(logo|icon|flag|map|diagram|chart|graph|signature|seal|coat of arms|portrait|headshot|bezos|musk|biography|screenshot)\b/i', $title);
+        return (bool) preg_match('/\b(logo|icon|flag|map|diagram|chart|graph|signature|seal|coat of arms|portrait|headshot|biography|screenshot)\b/i', $title);
     }
 
     protected function searchOpenverse(string $query, int $limit): array

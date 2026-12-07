@@ -15,6 +15,7 @@ class InformationCollector
         protected LinkFetcher $links,
         protected GeminiService $gemini,
         protected WebSearchService $webSearch,
+        protected StockImageService $stockImages,
     ) {}
 
     public function collect(Business $business): Business
@@ -85,6 +86,23 @@ class InformationCollector
             'last_collected_at' => now(),
             'status' => 'collected',
         ]);
+
+        if ($business->photos()->count() === 0) {
+            $this->stockImages->autoPopulateVerifiedForBusiness($business->fresh(['files']), 5);
+            foreach ($business->fresh(['files'])->photos as $verifiedPhoto) {
+                $photos[] = [
+                    'id' => $verifiedPhoto->id,
+                    'name' => $verifiedPhoto->original_name,
+                    'category' => 'photo',
+                    'visual' => $verifiedPhoto->visualMetadata(),
+                    'text' => $verifiedPhoto->extracted_text,
+                    'is_relevant' => true,
+                    'status' => 'complete',
+                ];
+            }
+            $collected['photos'] = $photos;
+            $business->update(['collected_information' => $collected]);
+        }
 
         return $business->fresh(['files', 'sections']);
     }

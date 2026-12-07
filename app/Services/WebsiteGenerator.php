@@ -31,6 +31,7 @@ class WebsiteGenerator
         protected GeminiService $gemini,
         protected HtmlSanitizer $sanitizer,
         protected PdfExtractor $pdfs,
+        protected StockImageService $stockImages,
     ) {}
 
     public function generate(Business $business, bool $useVerifiedOnly = false): Business
@@ -113,6 +114,11 @@ class WebsiteGenerator
                 ],
             ]);
 
+            $verifiedPhotos = $business->photos()
+                ->where('is_relevant', true)
+                ->where('user_decision', '!=', 'skip')
+                ->get();
+
             $existingKeys = [];
             foreach (self::SECTION_ORDER as $index => $key) {
                 $raw = $incoming->get($key);
@@ -121,6 +127,26 @@ class WebsiteGenerator
                 }
 
                 $content = $this->normalizeSectionContent($raw);
+
+                // Place AI-verified photos cleanly into matching sections when AI left image_ids empty
+                if (empty($content['image_ids']) && $verifiedPhotos->isNotEmpty()) {
+                    if ($key === 'home') {
+                        $content['image_ids'] = $verifiedPhotos->take(4)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+                    } elseif ($key === 'gallery') {
+                        $content['image_ids'] = $verifiedPhotos->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+                    } else {
+                        $matchedIds = $verifiedPhotos
+                            ->filter(fn ($p) => ($p->visualMetadata()['recommended_section'] ?? '') === $key)
+                            ->pluck('id')
+                            ->map(fn ($id) => (int) $id)
+                            ->values()
+                            ->all();
+                        if (! empty($matchedIds)) {
+                            $content['image_ids'] = $matchedIds;
+                        }
+                    }
+                }
+
                 $existingKeys[] = $key;
 
                 WebsiteSection::updateOrCreate(
@@ -626,6 +652,10 @@ PROMPT;
                     ]);
                 }
             }
+        }
+
+        if ($business->photos()->count() === 0) {
+            $this->stockImages->autoPopulateVerifiedForBusiness($business, 5);
         }
     }
 }
