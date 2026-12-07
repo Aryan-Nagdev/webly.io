@@ -31,7 +31,6 @@ class WebsiteGenerator
         protected GeminiService $gemini,
         protected HtmlSanitizer $sanitizer,
         protected PdfExtractor $pdfs,
-        protected StockImageService $stockImages,
     ) {}
 
     public function generate(Business $business, bool $useVerifiedOnly = false): Business
@@ -114,7 +113,6 @@ class WebsiteGenerator
                 ],
             ]);
 
-            $photoIds = $business->photos()->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
             $existingKeys = [];
             foreach (self::SECTION_ORDER as $index => $key) {
                 $raw = $incoming->get($key);
@@ -123,21 +121,6 @@ class WebsiteGenerator
                 }
 
                 $content = $this->normalizeSectionContent($raw);
-
-                // Ensure image-rich sections automatically receive business photos when AI omitted image_ids
-                if (empty($content['image_ids']) && ! empty($photoIds)) {
-                    if ($key === 'home') {
-                        $content['image_ids'] = array_slice($photoIds, 0, 4);
-                    } elseif ($key === 'about') {
-                        $content['image_ids'] = [count($photoIds) > 1 ? $photoIds[1] : $photoIds[0]];
-                    } elseif ($key === 'gallery') {
-                        $content['image_ids'] = $photoIds;
-                    } elseif (in_array($key, ['services', 'products', 'projects', 'rooms'], true)) {
-                        $offset = count($photoIds) > 2 ? array_slice($photoIds, 1) : $photoIds;
-                        $content['image_ids'] = array_slice($offset, 0, 6);
-                    }
-                }
-
                 $existingKeys[] = $key;
 
                 WebsiteSection::updateOrCreate(
@@ -240,7 +223,7 @@ class WebsiteGenerator
 
         $tpl = $business->selectedTemplateConfig();
         $templateInstruction = $tpl
-            ? "\nSTRICT SELECTED TEMPLATE (MUST FOLLOW EXACTLY):\nThe user explicitly chose the \"{$tpl['name']}\" template ({$tpl['tagline']}).\n- You MUST set business_category and theme.category to \"{$tpl['category']}\".\n- You MUST set theme.layout to \"{$tpl['layout']}\".\n- You MUST preserve the exact theme colors and fonts of this template.\n- Prioritize these sections: " . implode(', ', $tpl['recommended_sections']) . ".\n"
+            ? "\nSTRICT VISUAL TEMPLATE (MUST FOLLOW VISUAL STYLE ONLY):\nThe user chose the \"{$tpl['name']}\" visual template.\n- You MUST set business_category and theme.category to \"{$tpl['category']}\".\n- You MUST set theme.layout to \"{$tpl['layout']}\".\n- You MUST preserve the exact theme colors and fonts of this template.\n- IMPORTANT: Write 100% authentic copy about the ACTUAL business (its real name, notes, links, and uploaded PDFs). Do NOT invent unrelated copy from the template name (for example, never write 'Expert Faculty / Courses' if the business is a space, tech, or retail company).\n"
             : '';
 
         $uploadedDocsText = $business->files
@@ -463,7 +446,7 @@ Rules:
     - For NGOs: focus on "home", "about" (including mission/impact), "projects", optional "gallery", and "contact".
     - For clinics, retail, construction, or services: focus on "home", "about", primary offering ("services", "products", or "projects"), optional "gallery", and "contact".
   * NEVER enable empty or filler sections.
-- Use only uploaded photo IDs from the photo list. Never invent image URLs.
+- Use only uploaded photo IDs from the photo list whose description genuinely matches that section. If no confirmed uploaded photo matches a section (or the photo list is empty), set "image_ids": []. Never invent image URLs or force unrelated photos onto cards.
 - body may contain simple safe HTML: p, ul, li, strong, em.
 - User-provided answers override older conflicting sources.
 
@@ -643,10 +626,6 @@ PROMPT;
                     ]);
                 }
             }
-        }
-
-        if ($business->photos()->count() === 0) {
-            $this->stockImages->autoPopulateForBusiness($business, 6);
         }
     }
 }

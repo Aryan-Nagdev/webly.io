@@ -117,14 +117,16 @@
 {{-- Hero Section --}}
 @if ($home)
     @php
-        $heroImages = collect($home->content('image_ids', []))->map(fn ($id) => $photos->get($id))->filter()->values();
-        if ($heroImages->isEmpty() && $photos->isNotEmpty()) {
-            $heroImages = collect([$photos->first()]);
-        }
-        $heroSliderImages = $heroImages->merge($photos->values())->unique('id')->take(6)->values();
+        $heroSliderImages = collect($home->content('image_ids', []))
+            ->map(fn ($id) => $photos->get($id))
+            ->filter()
+            ->unique('id')
+            ->take(6)
+            ->values();
         $spotlightItems = collect();
         foreach ($enabled->whereIn('key', ['services', 'products', 'projects', 'rooms']) as $sec) {
-            foreach ($sec->content('items', []) as $it) {
+            $secImgs = collect($sec->content('image_ids', []))->map(fn ($id) => $photos->get($id))->filter()->values();
+            foreach ($sec->content('items', []) as $itIdx => $it) {
                 if (!empty($it['title'])) {
                     $spotlightItems->push([
                         'section' => $sec->key,
@@ -132,6 +134,7 @@
                         'title' => $it['title'],
                         'description' => $it['description'] ?? '',
                         'price' => $it['price'] ?? '',
+                        'photo' => $secImgs->get($itIdx),
                     ]);
                 }
             }
@@ -321,13 +324,14 @@
     @endif
 
     {{-- Flipkart-Style Auto-Switching Spotlight Showcase Banner --}}
-    @if ($spotlightItems->count() >= 2 && $photos->isNotEmpty())
+    @if ($spotlightItems->count() >= 2)
         <section class="gs-spotlight-section gs-reveal">
             <div class="gs-spotlight-banner" id="gsSpotlightBanner">
                 @foreach ($spotlightItems->take(5) as $spIdx => $sp)
                     @php
-                        $spPhoto = $photos->values()->get($spIdx % $photos->count());
+                        $spPhoto = $sp['photo'] ?? null;
                         $spImgUrl = $spPhoto ? business_image_url($spPhoto, $mode) : null;
+                        $spIcon = $mapItemIcon(($sp['title'] ?? '') . ' ' . ($sp['description'] ?? ''));
                     @endphp
                     <div class="gs-spotlight-slide {{ $spIdx === 0 ? 'active' : '' }}" data-spotlight-slide="{{ $spIdx }}">
                         <div class="gs-spotlight-copy">
@@ -351,6 +355,11 @@
                         @if ($spImgUrl)
                             <div class="gs-spotlight-media">
                                 <img src="{{ $spImgUrl }}" alt="{{ $sp['title'] }}" loading="lazy">
+                            </div>
+                        @else
+                            <div class="gs-spotlight-media gs-spotlight-media-icon">
+                                <div class="gs-spotlight-icon-orb"><i class="bi {{ $spIcon }}"></i></div>
+                                <div class="gs-spotlight-icon-label">{{ $sp['section_title'] }}</div>
                             </div>
                         @endif
                     </div>
@@ -385,9 +394,6 @@
             @if ($baseKey === 'about')
                 @php
                     $aboutImg = $secImages->first();
-                    if (!$aboutImg && $photos->count() > 1) {
-                        $aboutImg = $photos->values()->get(1);
-                    }
                 @endphp
                 <div class="gs-about-layout">
                     <div>
@@ -459,7 +465,7 @@
                     @foreach ($items as $idx => $item)
                         @continue(empty($item['title']) && empty($item['description']))
                         @php
-                            $roomImg = $secImages->get($idx) ?? $secImages->first();
+                            $roomImg = $secImages->get($idx);
                             $amenityList = array_filter(array_map('trim', explode(',', $item['description'] ?? '')));
                         @endphp
                         <article class="gs-card gs-room-card gs-3d-card">
@@ -559,8 +565,7 @@
                     @foreach ($items as $idx => $item)
                         @continue(empty($item['title']) && empty($item['description']))
                         @php
-                            $menuPool = $secImages->isNotEmpty() ? $secImages : $photos->values();
-                            $menuImg = $menuPool->isNotEmpty() ? $menuPool->get($idx % $menuPool->count()) : null;
+                            $menuImg = $secImages->get($idx);
                         @endphp
                         <article class="gs-menu-card gs-3d-card" data-search="{{ strtolower(($item['title'] ?? '') . ' ' . ($item['description'] ?? '')) }}">
                             @if ($menuImg)
@@ -660,8 +665,7 @@
                         @continue(empty($item['title']) && empty($item['description']))
                         @php
                             $icon = $mapItemIcon(($item['title'] ?? '') . ' ' . ($item['description'] ?? ''));
-                            $srvPool = $secImages->isNotEmpty() ? $secImages : $photos->values();
-                            $srvImg = $srvPool->isNotEmpty() ? $srvPool->get($idx % $srvPool->count()) : null;
+                            $srvImg = $secImages->get($idx);
                         @endphp
                         <article class="gs-card gs-3d-card">
                             @if ($srvImg)
@@ -694,7 +698,7 @@
             @endif
 
             {{-- Gallery Carousel + Lightbox Grid --}}
-            @if ($secImages->isNotEmpty() && !in_array($baseKey, ['about', 'rooms', 'projects'], true))
+            @if ($secImages->isNotEmpty() && !in_array($baseKey, ['about', 'rooms', 'projects', 'products', 'services'], true))
                 @if ($secImages->count() >= 2)
                     <div class="gs-carousel-wrap" data-carousel="{{ $section->id }}" id="carousel-{{ $section->id }}">
                         <div class="gs-carousel-track-container">

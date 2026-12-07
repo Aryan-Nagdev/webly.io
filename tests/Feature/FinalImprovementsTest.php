@@ -333,9 +333,16 @@ class FinalImprovementsTest extends TestCase
         app(WebsiteGenerator::class)->generate($business);
 
         $this->assertStringContainsString('Vikram-1 Orbital Rocket Payload 480kg', $capturedPrompt);
+        $this->assertSame(0, $business->photos()->count());
         $this->actingAs($user)
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('https://skyroot-aero-1234.netlify.app', false);
+
+        // Ensure rendering a site with zero confirmed photos renders no fake <img> tags
+        $this->actingAs($user)
+            ->get(route('editor.preview', $business))
+            ->assertOk()
+            ->assertDontSee('<img src=', false);
     }
 }
