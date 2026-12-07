@@ -121,6 +121,7 @@
         if ($heroImages->isEmpty() && $photos->isNotEmpty()) {
             $heroImages = collect([$photos->first()]);
         }
+        $heroSliderImages = $heroImages->merge($photos->values())->unique('id')->take(5)->values();
         $secondaryTarget = $enabled->firstWhere('key', 'rooms')
             ?? $enabled->firstWhere('key', 'products')
             ?? $enabled->firstWhere('key', 'projects')
@@ -189,10 +190,26 @@
         </div>
 
         <div class="gs-hero-visual">
-            @if ($heroImages->isNotEmpty())
-                @php $heroPhoto = $heroImages->first(); @endphp
-                <div class="gs-hero-image-wrap">
-                    <img src="{{ business_image_url($heroPhoto, $mode) }}" alt="{{ $business->displayName() }}">
+            @if ($heroSliderImages->isNotEmpty())
+                <div class="gs-hero-image-wrap" id="gsHeroSwitcher">
+                    <div class="gs-hero-slider">
+                        @foreach ($heroSliderImages as $hIdx => $hPhoto)
+                            <div class="gs-hero-slide {{ $hIdx === 0 ? 'active' : '' }}" data-hero-slide="{{ $hIdx }}">
+                                <img src="{{ business_image_url($hPhoto, $mode) }}" alt="{{ $business->displayName() }}">
+                            </div>
+                        @endforeach
+                    </div>
+                    @if ($heroSliderImages->count() > 1)
+                        <div class="gs-hero-switcher-controls">
+                            <button type="button" class="gs-hero-switcher-btn" onclick="switchHeroSlide(-1)" aria-label="Previous visual">&#10094;</button>
+                            <div class="gs-hero-switcher-dots" id="gsHeroDots">
+                                @foreach ($heroSliderImages as $hIdx => $hPhoto)
+                                    <button type="button" class="gs-hero-switcher-dot {{ $hIdx === 0 ? 'active' : '' }}" onclick="setHeroSlide({{ $hIdx }})" aria-label="Visual {{ $hIdx + 1 }}"></button>
+                                @endforeach
+                            </div>
+                            <button type="button" class="gs-hero-switcher-btn" onclick="switchHeroSlide(1)" aria-label="Next visual">&#10095;</button>
+                        </div>
+                    @endif
                     <div class="gs-hero-float-card">
                         <div class="gs-hero-float-icon"><i class="bi {{ $catInfo['icon'] }}"></i></div>
                         <div>
@@ -856,6 +873,31 @@ function closeMobileNav() {
 
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
+})();
+
+// Hero Image Switcher (auto + manual)
+(function initHeroSwitcher() {
+    const slides = Array.from(document.querySelectorAll('[data-hero-slide]'));
+    const dots = Array.from(document.querySelectorAll('#gsHeroDots .gs-hero-switcher-dot'));
+    if (slides.length <= 1) return;
+    let current = 0;
+    let paused = false;
+
+    function render(idx) {
+        current = (idx + slides.length) % slides.length;
+        slides.forEach((s, i) => s.classList.toggle('active', i === current));
+        dots.forEach((d, i) => d.classList.toggle('active', i === current));
+    }
+
+    window.switchHeroSlide = function (delta) { render(current + delta); };
+    window.setHeroSlide = function (idx) { render(idx); };
+
+    const wrap = document.getElementById('gsHeroSwitcher');
+    if (wrap) {
+        wrap.addEventListener('mouseenter', () => { paused = true; });
+        wrap.addEventListener('mouseleave', () => { paused = false; });
+    }
+    setInterval(() => { if (!paused) render(current + 1); }, 4500);
 })();
 
 // Scroll-reveal transitions

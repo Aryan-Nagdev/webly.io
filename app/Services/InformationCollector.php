@@ -15,6 +15,7 @@ class InformationCollector
         protected LinkFetcher $links,
         protected GeminiService $gemini,
         protected WebSearchService $webSearch,
+        protected StockImageService $stockImages,
     ) {}
 
     public function collect(Business $business): Business
@@ -42,6 +43,21 @@ class InformationCollector
                     'type' => 'file',
                     'name' => $file->original_name,
                     'error' => $e->getMessage(),
+                ];
+            }
+        }
+
+        if ($business->photos()->count() === 0) {
+            $this->stockImages->autoPopulateForBusiness($business, 4);
+            foreach ($business->fresh(['files'])->photos as $autoPhoto) {
+                $photos[] = [
+                    'id' => $autoPhoto->id,
+                    'name' => $autoPhoto->original_name,
+                    'category' => 'photo',
+                    'visual' => $autoPhoto->visualMetadata(),
+                    'text' => $autoPhoto->extracted_text,
+                    'is_relevant' => true,
+                    'status' => 'complete',
                 ];
             }
         }
@@ -303,20 +319,18 @@ PROMPT;
                     $formattedText = trim($geminiRaw);
                 }
 
-                $combinedText = "[Document: {$file->original_name} (Gemini Extracted)]\n" . $formattedText;
+                $combinedText = "[Document: {$file->original_name} (AI Extracted)]\n" . $formattedText;
                 if ($parsedText !== '') {
                     $combinedText .= "\n\n[Raw Document Text]\n" . mb_substr($parsedText, 0, 10000);
                 }
 
-                $decision = in_array($file->user_decision, ['use', 'skip'], true)
-                    ? $file->user_decision
-                    : ($isRelevant ? 'auto' : 'pending');
+                $decision = $file->user_decision === 'skip' ? 'skip' : 'auto';
 
                 $file->update([
                     'extracted_text' => mb_substr($combinedText, 0, 25000),
                     'extraction_status' => 'complete',
                     'extraction_error' => null,
-                    'is_relevant' => $isRelevant,
+                    'is_relevant' => true,
                     'relevance_reason' => $reason !== '' ? $reason : null,
                     'user_decision' => $decision,
                 ]);

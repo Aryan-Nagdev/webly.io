@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Business;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -22,11 +23,24 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        if (! Auth::attempt($credentials, $request->boolean('remember'))) {
+        $credentials['email'] = strtolower(trim($credentials['email']));
+
+        if (! Auth::attempt($credentials, true)) {
             return back()->withErrors(['email' => 'Those credentials do not match our records.'])->onlyInput('email');
         }
 
         $request->session()->regenerate();
+
+        // Guard against stale intended URLs pointing to deleted or inaccessible business pages
+        $intended = (string) $request->session()->get('url.intended', '');
+        if ($intended !== '' && preg_match('#/businesses/(\d+)#', $intended, $m)) {
+            $exists = Business::where('id', (int) $m[1])
+                ->where('user_id', Auth::id())
+                ->exists();
+            if (! $exists) {
+                $request->session()->forget('url.intended');
+            }
+        }
 
         return redirect()->intended(route('dashboard'));
     }
@@ -45,12 +59,12 @@ class AuthController extends Controller
         ]);
 
         $user = User::create([
-            'name' => $data['name'],
-            'email' => $data['email'],
+            'name' => trim($data['name']),
+            'email' => strtolower(trim($data['email'])),
             'password' => Hash::make($data['password']),
         ]);
 
-        Auth::login($user);
+        Auth::login($user, true);
         $request->session()->regenerate();
 
         return redirect()->route('dashboard');

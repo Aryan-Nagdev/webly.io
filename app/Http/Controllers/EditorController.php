@@ -6,6 +6,7 @@ use App\Exceptions\GeminiException;
 use App\Models\Business;
 use App\Models\WebsiteSection;
 use App\Services\HtmlSanitizer;
+use App\Services\StockImageService;
 use App\Services\WebsiteGenerator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -272,5 +273,48 @@ class EditorController extends Controller
         }
 
         return back()->with('status', ucfirst($section->key).' was regenerated. Other sections were left unchanged.');
+    }
+
+    public function searchStockImages(Request $request, Business $business, StockImageService $stockImages)
+    {
+        abort_unless($business->user_id === $request->user()->id, 403);
+
+        $query = trim((string) $request->query('q', $business->displayName()));
+        $results = $stockImages->search($query, 8);
+
+        return response()->json(['results' => $results]);
+    }
+
+    public function attachStockImage(Request $request, Business $business, StockImageService $stockImages)
+    {
+        abort_unless($business->user_id === $request->user()->id, 403);
+
+        $data = $request->validate([
+            'url' => ['required', 'url', 'max:1000'],
+            'title' => ['nullable', 'string', 'max:200'],
+            'section_key' => ['nullable', 'string', 'max:40'],
+        ]);
+
+        $sectionKey = $data['section_key'] ?: 'home';
+        $file = $stockImages->downloadToBusiness($business, $data['url'], $data['title'] ?? '', $sectionKey);
+
+        if (! $file) {
+            return back()->with('error', 'Could not download that image. Please try another one.');
+        }
+
+        $section = $business->sections()->where('key', $sectionKey)->first();
+        if ($section) {
+            $content = $section->content_json ?? [];
+            $ids = is_array($content['image_ids'] ?? null) ? $content['image_ids'] : [];
+            if ($sectionKey === 'home') {
+                array_unshift($ids, $file->id);
+            } else {
+                $ids[] = $file->id;
+            }
+            $content['image_ids'] = array_values(array_unique(array_map('intval', $ids)));
+            $section->update(['content_json' => $content, 'is_enabled' => true]);
+        }
+
+        return back()->with('status', 'Image added to your website and assigned to ' . ucfirst($sectionKey) . '!');
     }
 }

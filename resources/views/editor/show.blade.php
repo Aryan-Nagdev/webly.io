@@ -444,6 +444,28 @@ body.app-body { overflow: hidden; }
 
             {{-- ── TAB 4: IMAGES ── --}}
             <div class="editor-tab-pane" id="pane-images">
+                <div class="section-label-heading">Find Real Images Online</div>
+                <div style="margin-bottom: 1.25rem; padding: 0.85rem; background: rgba(99,102,241,0.06); border: 1px solid rgba(99,102,241,0.2); border-radius: var(--radius);">
+                    <div style="display: flex; gap: 0.45rem; margin-bottom: 0.55rem;">
+                        <input class="editor-input" id="stockImageQuery" type="text" value="{{ $business->displayName() }}" placeholder="Search images (e.g. satellite, cafe, interior)">
+                        <button type="button" class="btn-primary" style="padding: 0.45rem 0.85rem; font-size: 0.78rem; flex-shrink: 0;" onclick="searchStockImages()">
+                            <i class="bi bi-search"></i> Find
+                        </button>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.55rem;">
+                        <label style="font-size: 0.72rem; color: rgba(255,255,255,0.55); white-space: nowrap;">Add to:</label>
+                        <select class="add-section-select" id="stockTargetSection" style="margin-bottom: 0; font-size: 0.75rem; padding: 0.3rem 0.5rem;">
+                            <option value="home">Hero Banner</option>
+                            <option value="about">About Section</option>
+                            <option value="gallery">Gallery Switcher</option>
+                            <option value="projects">Projects</option>
+                            <option value="rooms">Rooms</option>
+                        </select>
+                    </div>
+                    <div id="stockImageResults" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;"></div>
+                </div>
+
+                <hr class="divider">
                 <div class="section-label-heading">Upload Photo</div>
                 <form method="POST" action="{{ route('editor.photos', $business) }}" enctype="multipart/form-data"
                       style="margin-bottom: 1.5rem;">
@@ -890,6 +912,45 @@ function copyPublicUrl() {
             txt.textContent = 'Copied!';
             setTimeout(() => { txt.textContent = 'Copy URL'; }, 1800);
         }
+    });
+}
+
+function searchStockImages() {
+    const q = (document.getElementById('stockImageQuery')?.value || '').trim();
+    const grid = document.getElementById('stockImageResults');
+    if (!q || !grid) return;
+    grid.innerHTML = '<div style="grid-column:span 2;font-size:0.75rem;color:rgba(255,255,255,0.55);padding:0.4rem;">Searching images…</div>';
+
+    fetch('{{ route('editor.stock_images.search', $business) }}?q=' + encodeURIComponent(q), {
+        headers: { 'Accept': 'application/json' }
+    })
+    .then(r => r.json())
+    .then(data => {
+        const items = data.results || [];
+        if (!items.length) {
+            grid.innerHTML = '<div style="grid-column:span 2;font-size:0.75rem;color:rgba(255,255,255,0.45);padding:0.4rem;">No images found. Try another keyword.</div>';
+            return;
+        }
+        const targetSec = document.getElementById('stockTargetSection')?.value || 'home';
+        grid.innerHTML = '';
+        items.slice(0, 6).forEach(item => {
+            const card = document.createElement('div');
+            card.style.cssText = 'position:relative;border-radius:8px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);background:#0b0f1a;';
+            card.innerHTML = `
+                <img src="${item.thumbnail || item.url}" alt="" style="width:100%;height:78px;object-fit:cover;">
+                <form method="POST" action="{{ route('editor.stock_images.attach', $business) }}" style="margin:0;">
+                    <input type="hidden" name="_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="url" value="${item.url.replace(/"/g, '&quot;')}">
+                    <input type="hidden" name="title" value="${(item.title || '').replace(/"/g, '&quot;')}">
+                    <input type="hidden" name="section_key" value="${targetSec}">
+                    <button type="submit" style="width:100%;border:none;background:rgba(99,102,241,0.9);color:#fff;font-size:0.7rem;font-weight:700;padding:0.32rem;cursor:pointer;">+ Use Image</button>
+                </form>
+            `;
+            grid.appendChild(card);
+        });
+    })
+    .catch(() => {
+        grid.innerHTML = '<div style="grid-column:span 2;font-size:0.75rem;color:#fca5a5;padding:0.4rem;">Image search failed. Try again.</div>';
     });
 }
 </script>

@@ -257,8 +257,85 @@ class FinalImprovementsTest extends TestCase
         $business->refresh();
         $this->assertSame('generated', $business->status);
         $this->assertSame('saas-dark', $business->theme['layout']);
-        $this->assertSame('#4f46e5', $business->theme['primary']);
+        $this->assertSame('#6366f1', $business->theme['primary']);
         $this->assertSame('Space Grotesk', $business->theme['font_heading']);
         $this->assertGreaterThanOrEqual(2, $business->sections()->count());
+    }
+
+    public function test_login_handles_stale_business_intended_url_and_missing_business_redirects_to_dashboard(): void
+    {
+        $user = User::factory()->create(['email' => 'owner@example.com', 'password' => bcrypt('password123')]);
+
+        // Visiting missing business while logged out sets intended URL -> login should not 404
+        $this->get('/businesses/999')->assertRedirect('/login');
+        $this->post('/login', [
+            'email' => '  OWNER@example.com ',
+            'password' => 'password123',
+        ])->assertRedirect(route('dashboard'));
+
+        // Visiting missing business while logged in redirects cleanly to dashboard
+        $this->actingAs($user)
+            ->get('/businesses/999')
+            ->assertRedirect(route('dashboard'));
+    }
+
+    public function test_uploaded_document_content_is_included_in_generation_prompt_and_dashboard_uses_netlify_url(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+
+        $capturedPrompt = '';
+        Http::fake(function ($request) use (&$capturedPrompt) {
+            if (str_contains($request->url(), 'generativelanguage.googleapis.com')) {
+                $capturedPrompt = $request->body();
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => ['parts' => [['text' => json_encode([
+                            'needs_user_input' => false,
+                            'questions' => [],
+                            'business_summary' => 'Orbital launch startup.',
+                            'business_category' => 'services',
+                            'verified_facts' => ['name' => 'Skyroot Aero'],
+                            'sections' => [
+                                ['key' => 'home', 'enabled' => true, 'title' => 'Home', 'headline' => 'Skyroot Aero', 'body' => '<p>Vikram-1 launch services.</p>'],
+                                ['key' => 'contact', 'enabled' => true, 'title' => 'Contact', 'headline' => 'Contact'],
+                            ],
+                        ])]]],
+                    ]],
+                ]);
+            }
+
+            return Http::response(['results' => []], 200);
+        });
+
+        $user = User::factory()->create();
+        $business = $user->businesses()->create([
+            'name' => 'Skyroot Aero',
+            'status' => 'published',
+            'public_slug' => 'skyroot-aero',
+            'published_url' => 'https://skyroot-aero-1234.netlify.app',
+            'published_at' => now(),
+            'collected_information' => ['provided' => ['name' => 'Skyroot Aero']],
+        ]);
+
+        Storage::disk('local')->put('businesses/'.$business->id.'/price_list/specs.txt', 'Vikram-1 Orbital Rocket Payload 480kg');
+        $business->files()->create([
+            'category' => 'price_list',
+            'original_name' => 'specs.txt',
+            'disk' => 'local',
+            'path' => 'businesses/'.$business->id.'/price_list/specs.txt',
+            'mime' => 'text/plain',
+            'size' => 38,
+            'extraction_status' => 'pending',
+        ]);
+
+        app(WebsiteGenerator::class)->generate($business);
+
+        $this->assertStringContainsString('Vikram-1 Orbital Rocket Payload 480kg', $capturedPrompt);
+        $this->actingAs($user)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('https://skyroot-aero-1234.netlify.app', false);
     }
 }

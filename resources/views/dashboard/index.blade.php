@@ -24,29 +24,49 @@
             </div>
         </div>
 
-        {{-- Animated Studio Preview Card --}}
-        <div class="dash-hero-preview">
-            <div class="browser-bar" style="border-radius: 10px 10px 0 0; margin: -1.15rem -1.15rem 1rem;">
-                <div class="browser-dots">
-                    <div class="browser-dot"></div>
-                    <div class="browser-dot"></div>
-                    <div class="browser-dot"></div>
+        {{-- Interactive Studio Template & Visual Switcher --}}
+        @php $heroTemplates = array_values(\App\Support\WebsiteTemplates::all()); @endphp
+        <div class="dash-hero-preview" id="dashPreviewSwitcher">
+            <div class="browser-bar" style="border-radius: 10px 10px 0 0; margin: -1.15rem -1.15rem 0.9rem; display: flex; align-items: center; justify-content: space-between;">
+                <div style="display: flex; align-items: center; gap: 0.65rem;">
+                    <div class="browser-dots">
+                        <div class="browser-dot"></div>
+                        <div class="browser-dot"></div>
+                        <div class="browser-dot"></div>
+                    </div>
+                    <div class="browser-url" id="dashSwitchUrl">{{ $heroTemplates[0]['key'] ?? 'nebula-tech' }}.netlify.app</div>
                 </div>
-                <div class="browser-url">ai-website-studio / live</div>
+                <div style="display: flex; align-items: center; gap: 0.35rem;">
+                    <button type="button" class="dash-switch-btn" onclick="switchDashTemplate(-1)" aria-label="Previous template">&#10094;</button>
+                    <button type="button" class="dash-switch-btn" onclick="switchDashTemplate(1)" aria-label="Next template">&#10095;</button>
+                </div>
             </div>
-            <div style="display: flex; flex-direction: column; gap: 0.55rem;">
-                <div class="preview-step done" style="margin-bottom: 0;">
-                    <div class="step-num">1</div>
-                    <span>Upload PDFs, prices &amp; real business photos</span>
+
+            <div class="dash-switch-stage" id="dashSwitchStage" style="background: {{ $heroTemplates[0]['preview_gradient'] ?? 'linear-gradient(135deg,#0f172a,#4f46e5)' }};">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;">
+                    <span class="template-mock-pill" id="dashSwitchCategory">{{ $heroTemplates[0]['tagline'] ?? 'Template Preview' }}</span>
+                    <span style="font-size: 0.7rem; color: rgba(255,255,255,0.8); font-weight: 600;" id="dashSwitchFont">{{ $heroTemplates[0]['theme']['font_heading'] ?? 'Space Grotesk' }}</span>
                 </div>
-                <div class="preview-step done" style="margin-bottom: 0;">
-                    <div class="step-num">2</div>
-                    <span>AI selects cohesive sections &amp; colors</span>
+                <div style="margin: 0.85rem 0;">
+                    <div id="dashSwitchName" style="font-family: var(--font-display); font-size: 1.3rem; font-weight: 700; color: #fff; line-height: 1.15;">{{ $heroTemplates[0]['name'] ?? 'Grand Heritage' }}</div>
+                    <div id="dashSwitchDesc" style="font-size: 0.76rem; color: rgba(255,255,255,0.82); margin-top: 0.3rem; line-height: 1.45;">{{ $heroTemplates[0]['description'] ?? '' }}</div>
                 </div>
-                <div class="preview-step done" style="margin-bottom: 0;">
-                    <div class="step-num">3</div>
-                    <span>Drag-and-drop edit &amp; publish public URL</span>
+                <div class="tpl-mini-cards">
+                    <div class="tpl-mini-card"></div>
+                    <div class="tpl-mini-card"></div>
+                    <div class="tpl-mini-card"></div>
                 </div>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.85rem;">
+                <div style="display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap;" id="dashSwitchDots">
+                    @foreach(array_slice($heroTemplates, 0, 6) as $sIdx => $sTpl)
+                        <button type="button" class="dash-switch-dot {{ $sIdx === 0 ? 'active' : '' }}" onclick="setDashTemplate({{ $sIdx }})" title="{{ $sTpl['name'] }}"></button>
+                    @endforeach
+                </div>
+                <a class="btn-primary" id="dashSwitchCta" href="{{ route('businesses.create', ['template' => $heroTemplates[0]['key'] ?? '']) }}" style="font-size: 0.74rem; padding: 0.38rem 0.85rem;">
+                    Use Style <i class="bi bi-arrow-right"></i>
+                </a>
             </div>
         </div>
     </section>
@@ -148,7 +168,7 @@
                                     </a>
                                 @endif
                                 @if ($business->isPublished())
-                                    <a class="biz-action-btn live" href="{{ route('public.sites.show', $business->public_slug) }}" target="_blank" onclick="event.stopPropagation()">
+                                    <a class="biz-action-btn live" href="{{ $business->published_url ?: route('public.sites.show', $business->public_slug) }}" target="_blank" onclick="event.stopPropagation()">
                                         <i class="bi bi-box-arrow-up-right"></i> Live
                                     </a>
                                 @endif
@@ -205,7 +225,7 @@
                         $exName = $example->snapshot['name'] ?? ($example->business?->displayName() ?? 'Live Example');
                         $exCity = $example->snapshot['city'] ?? ($example->business?->city ?? '');
                     @endphp
-                    <a class="template-preview-card" href="{{ route('public.sites.show', $example->slug) }}" target="_blank">
+                    <a class="template-preview-card" href="{{ $example->public_url ?: route('public.sites.show', $example->slug) }}" target="_blank">
                         <div class="template-mockup" style="background: linear-gradient(135deg, {{ $exPrimary }}, {{ $exSecondary }});">
                             <span class="template-mock-pill">{{ $exCategory }} · Live Example</span>
                             <div class="template-mock-lines">
@@ -275,4 +295,58 @@
     </div>
 
 </div>
+@endsection
+
+@section('scripts')
+<script>
+(function initDashSwitcher() {
+    const items = @json(array_slice(array_values(\App\Support\WebsiteTemplates::all()), 0, 6));
+    if (!items.length) return;
+    const baseCreateUrl = "{{ route('businesses.create') }}";
+    let idx = 0;
+    let paused = false;
+
+    function render(nextIdx) {
+        idx = (nextIdx + items.length) % items.length;
+        const tpl = items[idx];
+        const stage = document.getElementById('dashSwitchStage');
+        const urlEl = document.getElementById('dashSwitchUrl');
+        const catEl = document.getElementById('dashSwitchCategory');
+        const fontEl = document.getElementById('dashSwitchFont');
+        const nameEl = document.getElementById('dashSwitchName');
+        const descEl = document.getElementById('dashSwitchDesc');
+        const ctaEl = document.getElementById('dashSwitchCta');
+
+        if (stage) {
+            stage.style.opacity = '0.78';
+            stage.style.transform = 'scale(0.985)';
+            setTimeout(() => {
+                stage.style.background = tpl.preview_gradient;
+                if (urlEl) urlEl.textContent = tpl.key + '.netlify.app';
+                if (catEl) catEl.textContent = tpl.tagline;
+                if (fontEl) fontEl.textContent = (tpl.theme && tpl.theme.font_heading) || '';
+                if (nameEl) nameEl.textContent = tpl.name;
+                if (descEl) descEl.textContent = tpl.description;
+                if (ctaEl) ctaEl.href = baseCreateUrl + '?template=' + encodeURIComponent(tpl.key);
+                stage.style.opacity = '1';
+                stage.style.transform = 'scale(1)';
+            }, 140);
+        }
+
+        document.querySelectorAll('#dashSwitchDots .dash-switch-dot').forEach((d, i) => {
+            d.classList.toggle('active', i === idx);
+        });
+    }
+
+    window.switchDashTemplate = function (delta) { render(idx + delta); };
+    window.setDashTemplate = function (target) { render(target); };
+
+    const box = document.getElementById('dashPreviewSwitcher');
+    if (box) {
+        box.addEventListener('mouseenter', () => { paused = true; });
+        box.addEventListener('mouseleave', () => { paused = false; });
+    }
+    setInterval(() => { if (!paused) render(idx + 1); }, 3800);
+})();
+</script>
 @endsection

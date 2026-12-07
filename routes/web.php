@@ -44,6 +44,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/businesses/{business}/preview', [EditorController::class, 'preview'])->name('editor.preview');
     Route::put('/businesses/{business}/theme', [EditorController::class, 'updateTheme'])->name('editor.theme');
     Route::post('/businesses/{business}/photos', [EditorController::class, 'replaceImage'])->name('editor.photos');
+    Route::get('/businesses/{business}/stock-images', [EditorController::class, 'searchStockImages'])->name('editor.stock_images.search');
+    Route::post('/businesses/{business}/stock-images', [EditorController::class, 'attachStockImage'])->name('editor.stock_images.attach');
     Route::post('/businesses/{business}/sections', [EditorController::class, 'storeSection'])->name('editor.sections.store');
     Route::put('/businesses/{business}/sections/reorder', [EditorController::class, 'reorderSections'])->name('editor.sections.reorder');
     Route::put('/businesses/{business}/sections/{section}', [EditorController::class, 'updateSection'])->name('editor.sections.update');

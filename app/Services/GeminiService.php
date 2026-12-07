@@ -161,7 +161,7 @@ class GeminiService
         ]]);
     }
 
-    public function describePdf(string $absolutePath, string $instruction): string
+    public function describePdf(string $absolutePath, string $instruction, bool $jsonMode = true): string
     {
         if (! file_exists($absolutePath) || ! is_file($absolutePath)) {
             throw new GeminiException('The uploaded PDF could not be read from disk.');
@@ -175,7 +175,7 @@ class GeminiService
         return $this->generateText($instruction, [[
             'mime' => 'application/pdf',
             'data' => base64_encode($bytes),
-        ]]);
+        ]], false, null, $jsonMode);
     }
 
     protected function post(string $model, array $payload): Response

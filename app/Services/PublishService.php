@@ -126,6 +126,7 @@ class PublishService
             ['css/site.css', 'css/site.css', 'storage/', 'storage/'],
             $html
         );
+        $html = preg_replace('#https?://[^/"\']+/((?:css/site\.css)|(?:storage/published/[^"\']+))#i', '$1', $html) ?? $html;
 
         $zipPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'netlify_' . $slug . '_' . Str::random(6) . '.zip';
         $zip = new ZipArchive();

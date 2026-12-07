@@ -30,6 +30,8 @@ class WebsiteGenerator
     public function __construct(
         protected GeminiService $gemini,
         protected HtmlSanitizer $sanitizer,
+        protected PdfExtractor $pdfs,
+        protected StockImageService $stockImages,
     ) {}
 
     public function generate(Business $business, bool $useVerifiedOnly = false): Business
@@ -38,6 +40,8 @@ class WebsiteGenerator
         $business->update(['status' => 'generating', 'generation_error' => null]);
 
         try {
+            $this->ensureFilesAndPhotosReady($business);
+            $business->refresh()->load(['sections', 'files', 'photos']);
             $payload = $this->requestSite($business, true);
             $this->persistGeneratedSite($business, $payload, 'generate');
 
@@ -136,7 +140,9 @@ class WebsiteGenerator
                 $business->sections()->whereNotIn('key', $existingKeys)->delete();
             }
 
-            $status = $business->isPublished() ? 'published' : 'generated';
+            $status = ($business->isPublished() || ($business->published_at !== null && filled($business->public_slug)))
+                ? 'published'
+                : 'generated';
 
             $business->update([
                 'theme' => $theme,
@@ -218,12 +224,21 @@ class WebsiteGenerator
 
         $tpl = $business->selectedTemplateConfig();
         $templateInstruction = $tpl
-            ? "\nSTRICT SELECTED TEMPLATE (MUST FOLLOW EXACTLY):\nThe user explicitly selected the \"{$tpl['name']}\" template ({$tpl['tagline']}).\n- You MUST set business_category and theme.category to \"{$tpl['category']}\".\n- You MUST set theme.layout to \"{$tpl['layout']}\".\n- You MUST keep the exact theme colors and fonts of this template.\n- Prioritize these sections: " . implode(', ', $tpl['recommended_sections']) . ".\n"
+            ? "\nSTRICT SELECTED TEMPLATE (MUST FOLLOW EXACTLY):\nThe user explicitly chose the \"{$tpl['name']}\" template ({$tpl['tagline']}).\n- You MUST set business_category and theme.category to \"{$tpl['category']}\".\n- You MUST set theme.layout to \"{$tpl['layout']}\".\n- You MUST preserve the exact theme colors and fonts of this template.\n- Prioritize these sections: " . implode(', ', $tpl['recommended_sections']) . ".\n"
+            : '';
+
+        $uploadedDocsText = $business->files
+            ->filter(fn ($f) => $f->category !== 'photo' && $f->user_decision !== 'skip' && filled($f->extracted_text))
+            ->map(fn ($f) => "=== Document: {$f->original_name} ({$f->category}) ===\n" . mb_substr((string) $f->extracted_text, 0, 8000))
+            ->implode("\n\n");
+        $docsBlock = $uploadedDocsText !== ''
+            ? "\nUPLOADED PDF & DOCUMENT CONTENT (CRITICAL — YOU MUST EXTRACT AND FEATURE THESE REAL OFFERINGS, DETAILS, PROJECTS, SPECS, PRICES, OR CREDENTIALS IN THE WEBSITE SECTIONS):\n" . mb_substr($uploadedDocsText, 0, 16000) . "\n"
             : '';
 
         $prompt = <<<PROMPT
-You generate a complete, professional, custom-designed website for a real business based on verified information.
-{$templateInstruction}
+You generate a complete, visually compelling, high-impact custom website for a real business based on verified information.
+Write engaging, clear, professional copy (strong hero headline, persuasive subheadline, informative 2-3 sentence section body copy, and rich offering cards). Never write generic one-line filler when details exist in notes or uploaded PDFs.
+{$templateInstruction}{$docsBlock}
 
 Analyze the business and identify its business category: "hotel", "restaurant", "ngo", "healthcare", "retail", "construction", "services", or "general".
 Different businesses must have distinctly tailored website designs, color palettes, typography, and section layouts:
@@ -576,5 +591,46 @@ PROMPT;
             'hours' => $raw['hours'] ?? '',
             'map_url' => $raw['map_url'] ?? '',
         ];
+    }
+
+    protected function ensureFilesAndPhotosReady(Business $business): void
+    {
+        foreach ($business->files as $file) {
+            if ($file->category === 'photo' || $file->user_decision === 'skip') {
+                continue;
+            }
+            if (filled($file->extracted_text) && $file->extraction_status === 'complete') {
+                continue;
+            }
+
+            $path = $file->absolutePath();
+            if (($file->mime === 'application/pdf') || str_ends_with(strtolower($file->original_name), '.pdf')) {
+                $parsed = $this->pdfs->extract($path);
+                if ($parsed['ok'] && trim($parsed['text']) !== '') {
+                    $file->update([
+                        'extracted_text' => "[Document: {$file->original_name}]\n" . mb_substr($parsed['text'], 0, 20000),
+                        'extraction_status' => 'complete',
+                        'extraction_error' => null,
+                        'is_relevant' => true,
+                        'user_decision' => 'auto',
+                    ]);
+                }
+            } elseif (in_array($file->mime, ['text/plain', 'text/csv'], true) || preg_match('/\.(txt|csv)$/i', $file->original_name)) {
+                if (\Illuminate\Support\Facades\Storage::disk($file->disk)->exists($file->path)) {
+                    $text = (string) \Illuminate\Support\Facades\Storage::disk($file->disk)->get($file->path);
+                    $file->update([
+                        'extracted_text' => mb_substr($text, 0, 20000),
+                        'extraction_status' => 'complete',
+                        'extraction_error' => null,
+                        'is_relevant' => true,
+                        'user_decision' => 'auto',
+                    ]);
+                }
+            }
+        }
+
+        if ($business->photos()->count() === 0) {
+            $this->stockImages->autoPopulateForBusiness($business, 4);
+        }
     }
 }

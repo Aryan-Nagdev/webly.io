@@ -148,6 +148,9 @@
                                 <div class="file-name">{{ $file->original_name }}</div>
                                 <div class="file-meta">
                                     <span class="chip gray" style="margin-right: 0.3rem;">{{ $file->category }}</span>
+                                    @if ($file->category !== 'photo' && $file->extraction_status === 'complete' && filled($file->extracted_text))
+                                        <span class="chip purple">✓ Content extracted</span>
+                                    @endif
                                     @if (!empty($meta['recommended_section']))
                                         <span class="chip purple">→ {{ ucfirst($meta['recommended_section']) }}</span>
                                     @endif

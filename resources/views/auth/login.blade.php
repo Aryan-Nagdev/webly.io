@@ -47,9 +47,15 @@
                     <label class="form-label">Password</label>
                     <input class="form-control" type="password" name="password" placeholder="Enter your password" required autocomplete="current-password">
                 </div>
-                @error('email')
-                    <div class="form-error" style="margin-bottom: 1rem;">{{ $message }}</div>
-                @enderror
+                @if (session('status'))
+                    <div class="flash-alert success" style="margin-bottom: 1rem; padding: 0.75rem 1rem;">{{ session('status') }}</div>
+                @endif
+                @if (session('error'))
+                    <div class="flash-alert error" style="margin-bottom: 1rem; padding: 0.75rem 1rem;">{{ session('error') }}</div>
+                @endif
+                @if (isset($errors) && $errors->any())
+                    <div class="form-error" style="margin-bottom: 1rem;">{{ $errors->first() }}</div>
+                @endif
                 <button class="btn-primary" type="submit" style="width: 100%; justify-content: center; margin-top: 0.5rem; font-size: 0.95rem; padding: 0.8rem;">
                     <i class="bi bi-box-arrow-in-right"></i> Sign in
                 </button>

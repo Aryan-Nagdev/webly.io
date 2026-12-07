@@ -83,7 +83,7 @@ class BusinessController extends Controller
         return back()->with('status', 'Business details updated.');
     }
 
-    public function uploadFiles(Request $request, Business $business)
+    public function uploadFiles(Request $request, Business $business, \App\Services\InformationCollector $collector)
     {
         $this->authorizeOwner($request, $business);
 
@@ -98,7 +98,12 @@ class BusinessController extends Controller
 
         $this->inputs->storeUploads($business, $request);
 
-        return back()->with('status', 'Files uploaded. Collect information again to analyze the new files.');
+        try {
+            $collector->collect($business->fresh(['files']));
+            return back()->with('status', 'Files uploaded and extracted! Click Generate Website to include them.');
+        } catch (\Throwable $e) {
+            return back()->with('status', 'Files uploaded. Click Collect Information Now before generating.');
+        }
     }
 
     public function decideFileRelevance(Request $request, Business $business, BusinessFile $file)

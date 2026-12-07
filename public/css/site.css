@@ -25,7 +25,12 @@
     --transition-spring: 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
 
     color: var(--text, #1e293b);
-    background: var(--background, #f8fafc);
+    background-color: var(--background, #f8fafc);
+    background-image:
+        radial-gradient(ellipse 75% 45% at 10% 15%, color-mix(in srgb, var(--primary, #0f766e) 9%, transparent), transparent 65%),
+        radial-gradient(ellipse 65% 45% at 90% 75%, color-mix(in srgb, var(--accent, #f59e0b) 8%, transparent), transparent 65%),
+        radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text, #1e293b) 5%, transparent) 1px, transparent 0);
+    background-size: 100% 100%, 100% 100%, 30px 30px;
     font-family: var(--font-body, 'Manrope'), system-ui, -apple-system, sans-serif;
     line-height: 1.65;
     -webkit-font-smoothing: antialiased;
@@ -192,12 +197,13 @@
     display: flex;
     gap: 0.25rem;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
 }
 
 .gs-nav nav a {
     display: inline-flex;
     align-items: center;
+    white-space: nowrap;
     text-decoration: none;
     font-weight: 600;
     font-size: 0.87rem;
@@ -358,6 +364,17 @@
 .gs-hero-content {
     position: relative;
     z-index: 2;
+    animation: gsFadeUp 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes gsFadeUp {
+    from { opacity: 0; transform: translateY(22px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes gsZoomIn {
+    from { opacity: 0; transform: scale(0.95) translateY(14px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 .gs-hero-badges {
@@ -429,11 +446,12 @@
     align-items: center;
 }
 
-/* Hero Right: 3D Framed Image + Floating Stat Card */
+/* Hero Right: 3D Framed Image Switcher + Floating Stat Card */
 .gs-hero-visual {
     position: relative;
     z-index: 2;
     perspective: 1200px;
+    animation: gsZoomIn 0.85s 0.1s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .gs-hero-image-wrap {
@@ -443,13 +461,13 @@
 }
 
 .gs-hero-visual:hover .gs-hero-image-wrap {
-    transform: rotateY(-3deg) rotateX(2deg) translateY(-4px);
+    transform: rotateY(-2deg) rotateX(1.5deg) translateY(-4px);
 }
 
 .gs-hero-image-wrap::before {
     content: '';
     position: absolute;
-    inset: -14px;
+    inset: -10px;
     border-radius: calc(var(--radius-lg) + 6px);
     background: rgba(255, 255, 255, 0.1);
     backdrop-filter: blur(12px);
@@ -457,30 +475,111 @@
     z-index: -1;
 }
 
-.gs-hero-image-wrap img {
-    border-radius: var(--radius-lg);
-    box-shadow: 0 32px 80px rgba(0, 0, 0, 0.36);
+.gs-hero-slider {
+    position: relative;
     width: 100%;
-    height: 460px;
+    height: 440px;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: 0 32px 80px rgba(0, 0, 0, 0.36);
+    background: rgba(0, 0, 0, 0.25);
+}
+
+.gs-hero-slide {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transform: scale(1.04);
+    transition: opacity 0.7s ease, transform 1.1s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+}
+
+.gs-hero-slide.active {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+}
+
+.gs-hero-slide img,
+.gs-hero-image-wrap > img {
+    border-radius: var(--radius-lg);
+    width: 100%;
+    height: 100%;
     object-fit: cover;
-    animation: heroFloat 6s ease-in-out infinite;
+}
+
+.gs-hero-switcher-controls {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.35rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(10, 14, 24, 0.62);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.gs-hero-switcher-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 0.75rem;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.gs-hero-switcher-btn:hover {
+    background: var(--accent, #f59e0b);
+    transform: scale(1.08);
+}
+
+.gs-hero-switcher-dots {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.gs-hero-switcher-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 99px;
+    border: none;
+    background: rgba(255, 255, 255, 0.38);
+    cursor: pointer;
+    padding: 0;
+    transition: all 0.25s ease;
+}
+
+.gs-hero-switcher-dot.active {
+    width: 18px;
+    background: #fff;
 }
 
 .gs-hero-float-card {
     position: absolute;
-    bottom: -18px;
-    left: -18px;
-    background: color-mix(in srgb, var(--section-bg, #ffffff) 94%, transparent);
+    bottom: 16px;
+    left: 16px;
+    background: color-mix(in srgb, var(--section-bg, #ffffff) 92%, transparent);
     color: var(--heading-color, #0f172a);
-    padding: 0.9rem 1.25rem;
+    padding: 0.85rem 1.15rem;
     border-radius: var(--radius);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.24);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
     backdrop-filter: blur(14px);
-    border: 1px solid rgba(255, 255, 255, 0.45);
+    border: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     gap: 0.85rem;
-    max-width: 280px;
+    max-width: 270px;
+    z-index: 6;
     transform: translateZ(28px);
 }
 
@@ -799,6 +898,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
     gap: 1.75rem;
+    align-items: stretch;
 }
 
 .gs-3d-card {
@@ -815,6 +915,7 @@
     border: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
+    height: 100%;
     overflow: hidden;
     position: relative;
 }
@@ -1039,6 +1140,10 @@
     border: 1px solid var(--border-subtle);
     box-shadow: var(--shadow-sm);
     text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100%;
     position: relative;
     overflow: hidden;
 }
@@ -1445,11 +1550,11 @@
 
 .gs-about-badge {
     position: absolute;
-    bottom: -1.15rem;
-    right: -1.15rem;
+    bottom: 14px;
+    right: 14px;
     background: var(--section-bg, #fff);
     border-radius: var(--radius);
-    padding: 1rem 1.25rem;
+    padding: 0.9rem 1.15rem;
     box-shadow: var(--shadow);
     display: flex;
     align-items: center;
@@ -1971,13 +2076,16 @@
         gap: 2.5rem;
     }
 
-    .gs-hero-image-wrap img {
+    .gs-hero-slider,
+    .gs-hero-image-wrap > img {
         height: 360px;
     }
 
-    .gs-about-layout {
+    .gs-about-layout,
+    .gs-contact-layout,
+    .gs-location-layout {
         grid-template-columns: 1fr;
-        gap: 2.5rem;
+        gap: 2.25rem;
     }
 
     .gs-about-badge {
@@ -1986,7 +2094,7 @@
     }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 960px) {
     .gs-nav {
         padding: 0 5vw;
         height: 64px;
@@ -2026,7 +2134,9 @@
     .gs-nav-toggle {
         display: grid;
     }
+}
 
+@media (max-width: 768px) {
     .gs-hero {
         padding: 3rem 5vw 3.5rem;
     }
@@ -2035,7 +2145,8 @@
         font-size: 2.25rem;
     }
 
-    .gs-hero-image-wrap img {
+    .gs-hero-slider,
+    .gs-hero-image-wrap > img {
         height: 270px;
     }
 
