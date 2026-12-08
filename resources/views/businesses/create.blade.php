@@ -32,7 +32,7 @@
         <p style="color: rgba(255,255,255,0.48); font-size: 0.9rem; margin: 0;">Choose a website template design and share your business details, PDFs, links, and photos. AI uses real facts from everything you provide.</p>
     </div>
 
-    <form method="POST" action="{{ route('businesses.store') }}" enctype="multipart/form-data"
+    <form method="POST" action="{{ route('businesses.store') }}" enctype="multipart/form-data" autocomplete="off"
           data-ai-wait="Analyzing your template, PDFs, photos &amp; business facts…">
         @csrf
 
@@ -113,18 +113,18 @@
                 <div class="row-fields">
                     <div class="form-group">
                         <label class="form-label">Business Name</label>
-                        <input class="form-control" name="name" value="{{ old('name') }}"
+                        <input class="form-control" name="name" value="{{ old('name') }}" autocomplete="off"
                                placeholder="e.g. Taj Hotel, Royal Spice, Hope Foundation">
                     </div>
                     <div class="form-group">
                         <label class="form-label">City / Location</label>
-                        <input class="form-control" name="city" value="{{ old('city') }}"
+                        <input class="form-control" name="city" value="{{ old('city') }}" autocomplete="off"
                                placeholder="e.g. Mumbai, Pune, New Delhi">
                     </div>
                 </div>
                 <div class="form-group" style="margin-bottom: 0;">
                     <label class="form-label">Business Notes, Description &amp; Highlights</label>
-                    <textarea class="form-control" name="notes" rows="4"
+                    <textarea class="form-control" name="notes" rows="4" autocomplete="off"
                               placeholder="Tell us about your business — specialties, history, opening hours, pricing, rooms/menu/services, awards. AI uses only real verified facts.">{{ old('notes') }}</textarea>
                     <div class="form-hint">The more accurate context you share, the richer your generated offerings and descriptions will be.</div>
                 </div>
@@ -188,40 +188,40 @@
                 <div class="row-fields">
                     <div class="form-group">
                         <label class="form-label"><i class="bi bi-globe" style="font-size: 0.75rem;"></i> Official Website URL</label>
-                        <input class="form-control" type="url" name="website_url" value="{{ old('website_url') }}" placeholder="https://example.com">
+                        <input class="form-control" type="url" name="website_url" value="{{ old('website_url') }}" autocomplete="off" placeholder="https://example.com">
                     </div>
                     <div class="form-group">
                         <label class="form-label"><i class="bi bi-geo-alt" style="font-size: 0.75rem;"></i> Google Business / Maps URL</label>
-                        <input class="form-control" type="url" name="google_business_url" value="{{ old('google_business_url') }}" placeholder="https://maps.google.com/...">
+                        <input class="form-control" type="url" name="google_business_url" value="{{ old('google_business_url') }}" autocomplete="off" placeholder="https://maps.google.com/...">
                     </div>
                 </div>
                 <div class="row-fields triple">
                     <div class="form-group">
                         <label class="form-label"><i class="bi bi-instagram" style="font-size: 0.75rem; color: #f9a8d4;"></i> Instagram</label>
-                        <input class="form-control" type="url" name="instagram_url" value="{{ old('instagram_url') }}" placeholder="https://instagram.com/...">
+                        <input class="form-control" type="url" name="instagram_url" value="{{ old('instagram_url') }}" autocomplete="off" placeholder="https://instagram.com/...">
                     </div>
                     <div class="form-group">
                         <label class="form-label"><i class="bi bi-facebook" style="font-size: 0.75rem; color: #93c5fd;"></i> Facebook</label>
-                        <input class="form-control" type="url" name="facebook_url" value="{{ old('facebook_url') }}" placeholder="https://facebook.com/...">
+                        <input class="form-control" type="url" name="facebook_url" value="{{ old('facebook_url') }}" autocomplete="off" placeholder="https://facebook.com/...">
                     </div>
                     <div class="form-group">
                         <label class="form-label"><i class="bi bi-linkedin" style="font-size: 0.75rem; color: #67e8f9;"></i> LinkedIn</label>
-                        <input class="form-control" type="url" name="linkedin_url" value="{{ old('linkedin_url') }}" placeholder="https://linkedin.com/in/...">
+                        <input class="form-control" type="url" name="linkedin_url" value="{{ old('linkedin_url') }}" autocomplete="off" placeholder="https://linkedin.com/in/...">
                     </div>
                 </div>
                 <div class="row-fields">
                     <div class="form-group">
                         <label class="form-label"><i class="bi bi-youtube" style="font-size: 0.75rem; color: #fca5a5;"></i> YouTube</label>
-                        <input class="form-control" type="url" name="youtube_url" value="{{ old('youtube_url') }}" placeholder="https://youtube.com/@...">
+                        <input class="form-control" type="url" name="youtube_url" value="{{ old('youtube_url') }}" autocomplete="off" placeholder="https://youtube.com/@...">
                     </div>
                     <div class="form-group">
                         <label class="form-label"><i class="bi bi-twitter-x" style="font-size: 0.75rem;"></i> X / Twitter</label>
-                        <input class="form-control" type="url" name="twitter_url" value="{{ old('twitter_url') }}" placeholder="https://x.com/...">
+                        <input class="form-control" type="url" name="twitter_url" value="{{ old('twitter_url') }}" autocomplete="off" placeholder="https://x.com/...">
                     </div>
                 </div>
                 <div class="form-group" style="margin-bottom: 0;">
                     <label class="form-label">Additional Public Links (one per line)</label>
-                    <textarea class="form-control" name="extra_links" rows="2" placeholder="Tripadvisor, Zomato, news articles, catalogue links…">{{ old('extra_links') }}</textarea>
+                    <textarea class="form-control" name="extra_links" rows="2" autocomplete="off" placeholder="Tripadvisor, Zomato, news articles, catalogue links…">{{ old('extra_links') }}</textarea>
                 </div>
             </div>
         </div>

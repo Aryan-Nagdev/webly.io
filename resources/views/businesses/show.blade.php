@@ -184,50 +184,50 @@
                     <div class="panel-title"><i class="bi bi-pencil"></i> Update Business Details</div>
                 </div>
                 <div class="panel-body">
-                    <form method="POST" action="{{ route('businesses.update', $business) }}">
+                    <form method="POST" action="{{ route('businesses.update', $business) }}" autocomplete="off">
                         @csrf @method('PUT')
                         <div class="row-fields">
                             <div class="form-group">
                                 <label class="form-label">Business Name</label>
-                                <input class="form-control" name="name" value="{{ old('name', $business->name) }}" placeholder="Business name">
+                                <input class="form-control" name="name" value="{{ old('name', $business->name) }}" autocomplete="off" placeholder="Business name">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">City</label>
-                                <input class="form-control" name="city" value="{{ old('city', $business->city) }}" placeholder="City">
+                                <input class="form-control" name="city" value="{{ old('city', $business->city) }}" autocomplete="off" placeholder="City">
                             </div>
                         </div>
                         <div class="row-fields">
                             <div class="form-group">
                                 <label class="form-label">Website URL</label>
-                                <input class="form-control" type="url" name="website_url" value="{{ old('website_url', $business->website_url) }}" placeholder="https://...">
+                                <input class="form-control" type="url" name="website_url" value="{{ old('website_url', $business->website_url) }}" autocomplete="off" placeholder="https://...">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Google Business Listing</label>
-                                <input class="form-control" type="url" name="google_business_url" value="{{ old('google_business_url', $business->google_business_url) }}" placeholder="https://maps.google.com/...">
+                                <input class="form-control" type="url" name="google_business_url" value="{{ old('google_business_url', $business->google_business_url) }}" autocomplete="off" placeholder="https://maps.google.com/...">
                             </div>
                         </div>
                         <div class="row-fields">
                             <div class="form-group">
                                 <label class="form-label">Instagram</label>
-                                <input class="form-control" type="url" name="instagram_url" value="{{ old('instagram_url', $business->instagram_url) }}" placeholder="https://instagram.com/...">
+                                <input class="form-control" type="url" name="instagram_url" value="{{ old('instagram_url', $business->instagram_url) }}" autocomplete="off" placeholder="https://instagram.com/...">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">Facebook</label>
-                                <input class="form-control" type="url" name="facebook_url" value="{{ old('facebook_url', $business->facebook_url) }}" placeholder="https://facebook.com/...">
+                                <input class="form-control" type="url" name="facebook_url" value="{{ old('facebook_url', $business->facebook_url) }}" autocomplete="off" placeholder="https://facebook.com/...">
                             </div>
                         </div>
                         <div class="row-fields triple">
                             <div class="form-group">
                                 <label class="form-label">LinkedIn</label>
-                                <input class="form-control" type="url" name="linkedin_url" value="{{ old('linkedin_url', $business->linkedin_url) }}" placeholder="https://linkedin.com/...">
+                                <input class="form-control" type="url" name="linkedin_url" value="{{ old('linkedin_url', $business->linkedin_url) }}" autocomplete="off" placeholder="https://linkedin.com/...">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">YouTube</label>
-                                <input class="form-control" type="url" name="youtube_url" value="{{ old('youtube_url', $business->youtube_url) }}" placeholder="https://youtube.com/...">
+                                <input class="form-control" type="url" name="youtube_url" value="{{ old('youtube_url', $business->youtube_url) }}" autocomplete="off" placeholder="https://youtube.com/...">
                             </div>
                             <div class="form-group">
                                 <label class="form-label">X / Twitter</label>
-                                <input class="form-control" type="url" name="twitter_url" value="{{ old('twitter_url', $business->twitter_url) }}" placeholder="https://x.com/...">
+                                <input class="form-control" type="url" name="twitter_url" value="{{ old('twitter_url', $business->twitter_url) }}" autocomplete="off" placeholder="https://x.com/...">
                             </div>
                         </div>
                         <div class="form-group">
