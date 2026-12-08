@@ -2,12 +2,94 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Client\Pool;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Throwable;
 
 class LinkFetcher
 {
+    public function fetchMany(array $labeledUrls): array
+    {
+        if (empty($labeledUrls)) {
+            return [];
+        }
+
+        $results = [];
+        $pending = [];
+
+        foreach ($labeledUrls as $label => $url) {
+            $cleanUrl = trim((string) $url);
+            if ($cleanUrl === '') {
+                $results[$label] = array_merge($this->failure($cleanUrl, 'Empty URL.'), ['label' => $label]);
+                continue;
+            }
+            if (! preg_match('#^https?://#i', $cleanUrl)) {
+                $results[$label] = array_merge($this->failure($cleanUrl, 'Only public http and https URLs can be fetched.'), ['label' => $label]);
+                continue;
+            }
+            if (! $this->isPublicUrl($cleanUrl)) {
+                $results[$label] = array_merge($this->failure($cleanUrl, 'This URL points to a private or local address and was blocked.'), ['label' => $label]);
+                continue;
+            }
+
+            if (! app()->runningUnitTests()) {
+                $cached = Cache::get('link_fetch:' . sha1($cleanUrl));
+                if (is_array($cached)) {
+                    $results[$label] = array_merge($cached, ['label' => $label]);
+                    continue;
+                }
+            }
+
+            $pending[$label] = $cleanUrl;
+        }
+
+        if (! empty($pending)) {
+            $responses = Http::pool(function (Pool $pool) use ($pending) {
+                $headers = [
+                    'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                    'Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+                    'Accept-Language' => 'en-US,en;q=0.9',
+                ];
+                foreach ($pending as $label => $url) {
+                    $pool->as((string) $label)
+                        ->timeout(7)
+                        ->connectTimeout(4)
+                        ->withoutVerifying()
+                        ->withOptions(['allow_redirects' => ['max' => 4]])
+                        ->withHeaders($headers)
+                        ->get($url);
+                }
+            });
+
+            foreach ($pending as $label => $url) {
+                $res = $responses[(string) $label] ?? null;
+                if ($res instanceof Throwable || ! $res) {
+                    $msg = $res instanceof Throwable ? $res->getMessage() : 'Request timed out.';
+                    $results[$label] = array_merge($this->failure($url, 'Could not fetch this link: ' . $msg), ['label' => $label]);
+                    continue;
+                }
+
+                $parsed = $this->parseResponse($url, $res);
+                $results[$label] = array_merge($parsed, ['label' => $label]);
+                if ($parsed['ok'] && ! app()->runningUnitTests()) {
+                    Cache::put('link_fetch:' . sha1($url), $parsed, 900);
+                }
+            }
+        }
+
+        // Preserve original label ordering
+        $ordered = [];
+        foreach ($labeledUrls as $label => $url) {
+            if (isset($results[$label])) {
+                $ordered[] = $results[$label];
+            }
+        }
+
+        return $ordered;
+    }
+
     public function fetch(string $url): array
     {
         $url = trim($url);
@@ -48,45 +130,51 @@ class LinkFetcher
                 ])
                 ->get($url);
 
-            if ($response->failed()) {
-                $status = $response->status();
-                $host = parse_url($url, PHP_URL_HOST) ?: 'website';
-                if ($status === 403) {
-                    return $this->failure($url, "Direct scraping blocked by {$host} security policy (HTTP 403). Web research will gather public facts.");
-                }
-                if ($status === 401 || $status === 999) {
-                    return $this->failure($url, "Platform {$host} requires sign-in to view full profile. Web research will gather public facts.");
-                }
-                if ($status === 404) {
-                    return $this->failure($url, "Page not found at {$url} (HTTP 404). Please verify the link.");
-                }
-                return $this->failure($url, "The page returned HTTP {$status}.");
-            }
-
-            $finalUrl = (string) $response->effectiveUri();
-            if ($finalUrl && ! $this->isPublicUrl($finalUrl)) {
-                return $this->failure($url, 'The redirected URL is not publicly accessible.');
-            }
-
-            $body = $response->body();
-            if (strlen($body) > 1_500_000) {
-                $body = substr($body, 0, 1_500_000);
-            }
-
-            return [
-                'ok' => true,
-                'url' => $url,
-                'final_url' => $finalUrl ?: $url,
-                'title' => $this->extractTitle($body),
-                'description' => $this->extractMeta($body, 'description'),
-                'json_ld' => $this->extractJsonLd($body),
-                'images' => $this->extractImages($body, $finalUrl ?: $url),
-                'text' => $this->extractVisibleText($body),
-                'error' => null,
-            ];
+            return $this->parseResponse($url, $response);
         } catch (Throwable $e) {
             return $this->failure($url, 'Could not fetch this link: '.$e->getMessage());
         }
+    }
+
+    protected function parseResponse(string $url, \Illuminate\Http\Client\Response $response): array
+    {
+        if ($response->failed()) {
+            $status = $response->status();
+            $host = parse_url($url, PHP_URL_HOST) ?: 'website';
+            if ($status === 403) {
+                return $this->failure($url, "Direct scraping blocked by {$host} security policy (HTTP 403). Web research will gather public facts.");
+            }
+            if ($status === 401 || $status === 999) {
+                return $this->failure($url, "Platform {$host} requires sign-in to view full profile. Web research will gather public facts.");
+            }
+            if ($status === 404) {
+                return $this->failure($url, "Page not found at {$url} (HTTP 404). Please verify the link.");
+            }
+
+            return $this->failure($url, "The page returned HTTP {$status}.");
+        }
+
+        $finalUrl = (string) $response->effectiveUri();
+        if ($finalUrl && ! $this->isPublicUrl($finalUrl)) {
+            return $this->failure($url, 'The redirected URL is not publicly accessible.');
+        }
+
+        $body = $response->body();
+        if (strlen($body) > 1_500_000) {
+            $body = substr($body, 0, 1_500_000);
+        }
+
+        return [
+            'ok' => true,
+            'url' => $url,
+            'final_url' => $finalUrl ?: $url,
+            'title' => $this->extractTitle($body),
+            'description' => $this->extractMeta($body, 'description'),
+            'json_ld' => $this->extractJsonLd($body),
+            'images' => $this->extractImages($body, $finalUrl ?: $url),
+            'text' => $this->extractVisibleText($body),
+            'error' => null,
+        ];
     }
 
     public function isPublicUrl(string $url): bool

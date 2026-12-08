@@ -206,6 +206,20 @@ class PublishService
     {
         foreach ($business->photos as $photo) {
             if (! Storage::disk($photo->disk)->exists($photo->path)) {
+                $sourceUrl = $photo->visualMetadata()['source_url'] ?? null;
+                if (is_string($sourceUrl) && str_starts_with($sourceUrl, 'https://')) {
+                    try {
+                        $res = Http::timeout(12)->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])->withoutVerifying()->get($sourceUrl);
+                        if ($res->successful() && @getimagesizefromstring($res->body())) {
+                            Storage::disk($photo->disk)->put($photo->path, $res->body());
+                        }
+                    } catch (\Throwable) {
+                        // Fall through to skip if unreachable
+                    }
+                }
+            }
+
+            if (! Storage::disk($photo->disk)->exists($photo->path)) {
                 continue;
             }
 

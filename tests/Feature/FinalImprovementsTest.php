@@ -350,27 +350,55 @@ class FinalImprovementsTest extends TestCase
     {
         Storage::fake('local');
 
-        $fakeImageBytes = str_repeat('JFIF_BINARY_BYTES_', 300); // > 3000 bytes
+        $makePng = function (int $w, int $h, int $r, int $g, int $b): string {
+            $chunk = function (string $type, string $data): string {
+                return pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));
+            };
+            $ihdr = pack('NNCCCCC', $w, $h, 8, 2, 0, 0, 0);
+            $raw = '';
+            $row = "\x00" . str_repeat(chr($r) . chr($g) . chr($b), $w);
+            for ($y = 0; $y < $h; $y++) {
+                $raw .= $row;
+            }
+            $idat = gzcompress($raw, 1);
+            $padding = $chunk('tEXt', "Comment\x00" . str_repeat('X', 3200));
+
+            return "\x89PNG\r\n\x1a\n" . $chunk('IHDR', $ihdr) . $padding . $chunk('IDAT', $idat) . $chunk('IEND', '');
+        };
+
+        $validJpegBytes = $makePng(420, 280, 20, 40, 90);
+        $validJpegBytes2 = $makePng(440, 280, 180, 60, 20);
+
         $visionCalls = 0;
 
-        Http::fake(function ($request) use ($fakeImageBytes, &$visionCalls) {
+        Http::fake(function ($request) use ($validJpegBytes, $validJpegBytes2, &$visionCalls) {
             $url = $request->url();
 
             if (str_contains($url, 'api.openverse.org')) {
                 return Http::response([
                     'results' => [
+                        ['url' => 'https://cdn.example.com/corrupt-html.jpg', 'title' => 'Broken HTML page', 'width' => 1200],
                         ['url' => 'https://cdn.example.com/random-teacher.jpg', 'title' => 'Lecture hall', 'width' => 1200],
                         ['url' => 'https://cdn.example.com/rocket-launch.jpg', 'title' => 'Orbital rocket launch', 'width' => 1200],
+                        ['url' => 'https://cdn.example.com/rocket-launch-dup.jpg', 'title' => 'Duplicate launch', 'width' => 1200],
                     ],
                 ], 200);
             }
 
-            if (str_contains($url, 'en.wikipedia.org')) {
+            if (str_contains($url, 'commons.wikimedia.org') || str_contains($url, 'en.wikipedia.org')) {
                 return Http::response(['query' => ['pages' => []]], 200);
             }
 
-            if (str_contains($url, 'cdn.example.com/')) {
-                return Http::response($fakeImageBytes, 200, ['Content-Type' => 'image/jpeg']);
+            if (str_contains($url, 'corrupt-html.jpg')) {
+                return Http::response('<html><body>Access Denied</body></html>', 200, ['Content-Type' => 'image/jpeg']);
+            }
+
+            if (str_contains($url, 'random-teacher.jpg')) {
+                return Http::response($validJpegBytes, 200, ['Content-Type' => 'image/png']);
+            }
+
+            if (str_contains($url, 'rocket-launch.jpg') || str_contains($url, 'rocket-launch-dup.jpg')) {
+                return Http::response($validJpegBytes2, 200, ['Content-Type' => 'image/png']);
             }
 
             if (str_contains($url, 'generativelanguage.googleapis.com')) {
@@ -383,7 +411,20 @@ class FinalImprovementsTest extends TestCase
                     ]);
                 }
 
-                // First vision check = teacher (reject); second vision check = rocket (accept)
+                // Batch verification response (0 = teacher -> reject, 1 = rocket -> accept)
+                if (str_contains($body, 'verdicts')) {
+                    return Http::response([
+                        'candidates' => [[
+                            'content' => ['parts' => [['text' => json_encode([
+                                'verdicts' => [
+                                    ['index' => 0, 'verified_match' => false, 'reason' => 'Unrelated classroom teacher portrait'],
+                                    ['index' => 1, 'verified_match' => true, 'reason' => 'Matches aerospace company', 'description' => 'Orbital rocket launch pad', 'recommended_section' => 'hero'],
+                                ],
+                            ])]]],
+                        ]],
+                    ]);
+                }
+
                 $visionCalls++;
                 $verdict = $visionCalls === 1
                     ? ['verified_match' => false, 'reason' => 'Unrelated classroom teacher portrait']
@@ -409,10 +450,17 @@ class FinalImprovementsTest extends TestCase
 
         $added = app(\App\Services\StockImageService::class)->autoPopulateVerifiedForBusiness($business, 4, true);
 
+        // Corrupt HTML rejected, duplicate bytes deduplicated, teacher rejected, only 1 valid verified rocket saved
         $this->assertSame(1, $added);
         $this->assertSame(1, $business->photos()->count());
         $saved = $business->photos()->first();
         $this->assertStringContainsString('Orbital rocket launch pad', $saved->extracted_text);
         $this->assertStringNotContainsString('teacher', strtolower($saved->extracted_text));
+
+        // Public mode never leaks auth-protected /files/{id} URL when public_path is missing; uses verified source_url instead
+        $this->actingAs($user);
+        $publicUrl = business_image_url($saved, 'public');
+        $this->assertSame('https://cdn.example.com/rocket-launch.jpg', $publicUrl);
+        $this->assertStringNotContainsString('/files/', (string) $publicUrl);
     }
 }

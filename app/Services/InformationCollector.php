@@ -28,7 +28,12 @@ class InformationCollector
 
         foreach ($business->files as $file) {
             try {
-                $result = $this->processFile($file, $business);
+                // Reuse already-extracted file metadata instead of repeating expensive AI calls
+                if ($file->extraction_status === 'complete' && filled($file->extracted_text)) {
+                    $result = $this->summaryFromExistingFile($file);
+                } else {
+                    $result = $this->processFile($file, $business);
+                }
                 if ($file->category === 'photo') {
                     $photos[] = $result;
                 } else {
@@ -47,16 +52,14 @@ class InformationCollector
             }
         }
 
-        $fetchedLinks = [];
-        foreach ($this->allLinks($business) as $label => $url) {
-            $fetched = $this->links->fetch($url);
-            $fetched['label'] = $label;
-            $fetchedLinks[] = $fetched;
-            if (! $fetched['ok']) {
+        // Fetch all business URLs concurrently in parallel
+        $fetchedLinks = $this->links->fetchMany($this->allLinks($business));
+        foreach ($fetchedLinks as $fetched) {
+            if (! ($fetched['ok'] ?? false)) {
                 $errors[] = [
                     'type' => 'link',
-                    'url' => $url,
-                    'error' => $fetched['error'],
+                    'url' => $fetched['url'] ?? '',
+                    'error' => $fetched['error'] ?? 'Could not fetch link.',
                 ];
             }
         }
@@ -105,6 +108,30 @@ class InformationCollector
         }
 
         return $business->fresh(['files', 'sections']);
+    }
+
+    protected function summaryFromExistingFile(BusinessFile $file): array
+    {
+        $summary = [
+            'id' => $file->id,
+            'category' => $file->category,
+            'name' => $file->original_name,
+            'mime' => $file->mime,
+            'is_relevant' => (bool) $file->is_relevant,
+            'relevance_reason' => (string) ($file->relevance_reason ?? ''),
+            'user_decision' => $file->user_decision,
+            'status' => 'complete',
+        ];
+
+        if ($file->isImage()) {
+            $meta = $file->visualMetadata();
+            $summary['visual'] = $meta;
+            $summary['text'] = $meta['description'] ?? ($meta['caption'] ?? '');
+        } else {
+            $summary['text'] = $file->extracted_text;
+        }
+
+        return $summary;
     }
 
     protected function buildBusinessContextString(Business $business): string

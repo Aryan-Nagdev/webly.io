@@ -117,7 +117,18 @@ class WebsiteGenerator
             $verifiedPhotos = $business->photos()
                 ->where('is_relevant', true)
                 ->where('user_decision', '!=', 'skip')
-                ->get();
+                ->get()
+                ->filter(function ($p) {
+                    $hasLocal = $p->path && \Illuminate\Support\Facades\Storage::disk($p->disk)->exists($p->path);
+                    $hasPublic = $p->public_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($p->public_path);
+                    $hasSource = ! empty($p->visualMetadata()['source_url']);
+
+                    return $hasLocal || $hasPublic || $hasSource;
+                })
+                ->values();
+
+            $validPhotoIds = $verifiedPhotos->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $usedInContentSections = [];
 
             $existingKeys = [];
             foreach (self::SECTION_ORDER as $index => $key) {
@@ -128,7 +139,13 @@ class WebsiteGenerator
 
                 $content = $this->normalizeSectionContent($raw);
 
-                // Place AI-verified photos cleanly into matching sections when AI left image_ids empty
+                // Keep only existing/valid photo IDs (removes broken/missing references)
+                $content['image_ids'] = array_values(array_unique(array_intersect(
+                    $content['image_ids'] ?? [],
+                    $validPhotoIds
+                )));
+
+                // Place AI-verified photos cleanly into matching sections without repeating duplicates across content sections
                 if (empty($content['image_ids']) && $verifiedPhotos->isNotEmpty()) {
                     if ($key === 'home') {
                         $content['image_ids'] = $verifiedPhotos->take(4)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
@@ -136,7 +153,7 @@ class WebsiteGenerator
                         $content['image_ids'] = $verifiedPhotos->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
                     } else {
                         $matchedIds = $verifiedPhotos
-                            ->filter(fn ($p) => ($p->visualMetadata()['recommended_section'] ?? '') === $key)
+                            ->filter(fn ($p) => ($p->visualMetadata()['recommended_section'] ?? '') === $key && ! in_array((int) $p->id, $usedInContentSections, true))
                             ->pluck('id')
                             ->map(fn ($id) => (int) $id)
                             ->values()
@@ -145,6 +162,10 @@ class WebsiteGenerator
                             $content['image_ids'] = $matchedIds;
                         }
                     }
+                }
+
+                if (! in_array($key, ['home', 'gallery'], true)) {
+                    $usedInContentSections = array_values(array_unique(array_merge($usedInContentSections, $content['image_ids'])));
                 }
 
                 $existingKeys[] = $key;

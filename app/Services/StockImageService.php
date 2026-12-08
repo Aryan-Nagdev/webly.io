@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Business;
 use App\Models\BusinessFile;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -21,14 +23,51 @@ class StockImageService
             return [];
         }
 
-        $results = $this->searchOpenverse($cleanQuery, $limit);
-        if (count($results) < $limit) {
-            $commons = $this->searchWikimediaCommons($cleanQuery, $limit - count($results));
-            $results = array_values(array_merge($results, $commons));
+        $cacheKey = 'stock_search:' . sha1($cleanQuery . ':' . $limit);
+        if (! app()->runningUnitTests()) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return $cached;
+            }
         }
+
+        $responses = Http::pool(function (Pool $pool) use ($cleanQuery, $limit) {
+            $headers = ['User-Agent' => 'WeblyStudio/1.0'];
+            $pool->as('openverse')
+                ->timeout(7)
+                ->connectTimeout(4)
+                ->withoutVerifying()
+                ->withHeaders($headers)
+                ->get('https://api.openverse.org/v1/images/', [
+                    'q' => $cleanQuery,
+                    'page_size' => min(18, max(8, $limit * 2)),
+                    'mature' => 'false',
+                ]);
+            $pool->as('commons')
+                ->timeout(7)
+                ->connectTimeout(4)
+                ->withoutVerifying()
+                ->withHeaders($headers)
+                ->get('https://commons.wikimedia.org/w/api.php', [
+                    'action' => 'query',
+                    'generator' => 'search',
+                    'gsrnamespace' => 6,
+                    'gsrsearch' => $cleanQuery,
+                    'gsrlimit' => min(12, max(6, $limit * 2)),
+                    'prop' => 'imageinfo',
+                    'iiprop' => 'url|mime|size',
+                    'iiurlwidth' => 1280,
+                    'format' => 'json',
+                ]);
+        });
+
+        $results = array_merge(
+            $this->parseOpenverseResponse($responses['openverse'] ?? null),
+            $this->parseCommonsResponse($responses['commons'] ?? null)
+        );
+
         if (count($results) < $limit) {
-            $wiki = $this->searchWikipedia($cleanQuery, $limit - count($results));
-            $results = array_values(array_merge($results, $wiki));
+            $results = array_merge($results, $this->searchWikipedia($cleanQuery, $limit - count($results)));
         }
 
         $seen = [];
@@ -48,45 +87,93 @@ class StockImageService
             }
         }
 
+        if (! empty($unique) && ! app()->runningUnitTests()) {
+            Cache::put($cacheKey, $unique, 1800);
+        }
+
         return $unique;
     }
 
     /**
-     * Find real image candidates for the business and strictly verify every candidate
-     * with AI Vision before attaching it. Any mismatched/fake/unrelated image is rejected.
+     * Find real image candidates in parallel, validate image bytes, deduplicate by hash,
+     * and verify matches with AI Vision in a single batch call before saving.
      */
-    public function autoPopulateVerifiedForBusiness(Business $business, int $targetCount = 4, bool $allowInTests = false): int
+    public function autoPopulateVerifiedForBusiness(Business $business, int $targetCount = 5, bool $allowInTests = false): int
     {
         if (! $allowInTests && app()->runningUnitTests()) {
             return 0;
         }
 
-        if ($business->photos()->count() >= $targetCount) {
+        $existingPhotos = $business->photos()->get();
+        if ($existingPhotos->count() >= $targetCount) {
             return 0;
+        }
+
+        $existingHashes = [];
+        $existingUrls = [];
+        foreach ($existingPhotos as $p) {
+            $meta = $p->visualMetadata();
+            if (! empty($meta['image_hash'])) {
+                $existingHashes[$meta['image_hash']] = true;
+            }
+            if (! empty($meta['source_url'])) {
+                $existingUrls[$meta['source_url']] = true;
+            }
         }
 
         $context = $this->buildBusinessContext($business);
         $candidates = $this->collectCandidateUrls($business, $context);
 
-        $seen = [];
-        $added = 0;
-        $checked = 0;
-        $needed = $targetCount - $business->photos()->count();
-
+        $toDownload = [];
         foreach ($candidates as $item) {
-            if ($added >= $needed || $checked >= 12) {
-                break;
-            }
-
             $url = $item['url'] ?? '';
-            if ($url === '' || isset($seen[$url])) {
+            if ($url === '' || isset($existingUrls[$url]) || isset($toDownload[$url])) {
                 continue;
             }
-            $seen[$url] = true;
-            $checked++;
+            $toDownload[$url] = (string) ($item['title'] ?? '');
+            if (count($toDownload) >= 9) {
+                break;
+            }
+        }
 
-            $saved = $this->downloadAndVerifyForBusiness($business, $url, $context, (string) ($item['title'] ?? ''));
-            if ($saved) {
+        if (empty($toDownload)) {
+            return 0;
+        }
+
+        $downloadedPool = $this->downloadPool($toDownload, $existingHashes);
+        if (empty($downloadedPool)) {
+            return 0;
+        }
+
+        $needed = $targetCount - $existingPhotos->count();
+        $batchToVerify = array_slice($downloadedPool, 0, 6);
+        $verdicts = $this->verifyBatchWithVision($batchToVerify, $context);
+
+        if ($verdicts === null) {
+            // Clean fallback to individual verification if batch call format wasn't supported
+            $added = 0;
+            foreach ($batchToVerify as $cand) {
+                if ($added >= $needed) {
+                    break;
+                }
+                if ($this->verifyAndSaveSingle($business, $cand, $context)) {
+                    $added++;
+                }
+            }
+
+            return $added;
+        }
+
+        $added = 0;
+        foreach ($batchToVerify as $idx => $cand) {
+            if ($added >= $needed) {
+                break;
+            }
+            $verdict = $verdicts[$idx] ?? null;
+            if (! is_array($verdict) || ($verdict['verified_match'] ?? false) !== true) {
+                continue;
+            }
+            if ($this->persistVerifiedImage($business, $cand, $verdict)) {
                 $added++;
             }
         }
@@ -105,85 +192,8 @@ class StockImageService
             return null;
         }
 
-        $tmpPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'verify_' . Str::random(10) . '.' . $downloaded['ext'];
-        file_put_contents($tmpPath, $downloaded['body']);
-
-        try {
-            $prompt = <<<PROMPT
-Verify whether this image authentically matches this real business before putting it on their public website.
-
-Business Context:
-{$businessContext}
-
-Strict Verification Rules:
-- Return verified_match = true ONLY if the image clearly and genuinely represents this exact business, its real products/services, environment, or industry.
-- Return verified_match = false if:
-  * It is a random portrait/person/teacher/speaker unrelated to this business.
-  * It belongs to a different industry (e.g., classroom/education photo for an aerospace/restaurant/hotel company).
-  * It is a blurry graphic, meme, text slide, chart, map, or irrelevant logo/watermark.
-
-Return JSON only:
-{
-  "verified_match": true,
-  "reason": "short clear reason",
-  "description": "factual description of what is in this photo",
-  "recommended_section": "hero|about|services|products|projects|rooms|gallery"
-}
-PROMPT;
-
-            $raw = $this->gemini->describeImage($tmpPath, $downloaded['mime'], $prompt, true);
-            $verdict = $this->gemini->decodeJson($raw);
-
-            if (($verdict['verified_match'] ?? false) !== true) {
-                Log::info('Stock image rejected by AI Vision verification', [
-                    'business' => $business->name,
-                    'url' => $imageUrl,
-                    'reason' => $verdict['reason'] ?? 'Unmatched',
-                ]);
-                return null;
-            }
-
-            $section = (string) ($verdict['recommended_section'] ?? 'gallery');
-            if (! in_array($section, ['hero', 'about', 'services', 'products', 'projects', 'rooms', 'gallery'], true)) {
-                $section = 'gallery';
-            }
-
-            $description = trim((string) ($verdict['description'] ?? $fallbackTitle));
-            $filename = Str::slug(Str::limit($description ?: ($business->name ?: 'photo'), 40, '')) ?: 'photo';
-            $originalName = $filename . '-' . Str::lower(Str::random(4)) . '.' . $downloaded['ext'];
-            $path = 'businesses/' . $business->id . '/photo/' . Str::uuid() . '.' . $downloaded['ext'];
-
-            Storage::disk('local')->put($path, $downloaded['body']);
-
-            $meta = [
-                'caption' => $description ?: $business->displayName(),
-                'description' => $description ?: 'Verified business photo',
-                'detected_text' => '',
-                'recommended_section' => $section,
-                'quality' => 'high',
-                'orientation' => 'landscape',
-                'is_relevant' => true,
-                'relevance_reason' => (string) ($verdict['reason'] ?? 'Verified by AI Vision'),
-            ];
-
-            return $business->files()->create([
-                'category' => 'photo',
-                'original_name' => $originalName,
-                'disk' => 'local',
-                'path' => $path,
-                'mime' => $downloaded['mime'],
-                'size' => strlen($downloaded['body']),
-                'extracted_text' => json_encode($meta),
-                'extraction_status' => 'complete',
-                'is_relevant' => true,
-                'user_decision' => 'auto',
-            ]);
-        } catch (Throwable $e) {
-            Log::warning('Image verification skipped due to error: ' . $e->getMessage(), ['url' => $imageUrl]);
-            return null;
-        } finally {
-            @unlink($tmpPath);
-        }
+        $cand = array_merge($downloaded, ['url' => $imageUrl, 'title' => $fallbackTitle]);
+        return $this->verifyAndSaveSingle($business, $cand, $businessContext);
     }
 
     public function downloadToBusiness(
@@ -209,7 +219,9 @@ PROMPT;
             'detected_text' => '',
             'recommended_section' => $recommendedSection,
             'quality' => 'high',
-            'orientation' => 'landscape',
+            'orientation' => $downloaded['orientation'],
+            'source_url' => $imageUrl,
+            'image_hash' => $downloaded['hash'],
             'is_relevant' => true,
             'relevance_reason' => 'Selected by user',
         ];
@@ -228,6 +240,190 @@ PROMPT;
         ]);
     }
 
+    protected function verifyBatchWithVision(array $candidates, string $businessContext): ?array
+    {
+        try {
+            $imagesPayload = [];
+            foreach ($candidates as $cand) {
+                $imagesPayload[] = [
+                    'mime' => $cand['mime'],
+                    'data' => base64_encode($cand['body']),
+                ];
+            }
+
+            $count = count($candidates);
+            $prompt = <<<PROMPT
+You are verifying {$count} candidate images (indexed 0 to {$count}-1 in order) for this real business website:
+
+Business Context:
+{$businessContext}
+
+Strict Verification Rules for EACH image index:
+- Set verified_match = true ONLY if the image clearly and authentically matches this exact business, its real products/services, environment, or industry.
+- Set verified_match = false if:
+  * It is a random portrait/person/teacher/speaker unrelated to this business.
+  * It belongs to a different industry (e.g., classroom photo for aerospace/real estate/restaurant).
+  * It is a blurry graphic, meme, text slide, chart, map, or irrelevant logo/watermark.
+
+Return JSON only:
+{
+  "verdicts": [
+    {
+      "index": 0,
+      "verified_match": true,
+      "reason": "short clear reason",
+      "description": "factual description of what is in this photo",
+      "recommended_section": "hero|about|services|products|projects|rooms|gallery"
+    }
+  ]
+}
+PROMPT;
+
+            $decoded = $this->gemini->generateJson($prompt, $imagesPayload);
+            if (! isset($decoded['verdicts']) || ! is_array($decoded['verdicts'])) {
+                return null;
+            }
+
+            $byIndex = [];
+            foreach ($decoded['verdicts'] as $row) {
+                if (is_array($row) && isset($row['index'])) {
+                    $byIndex[(int) $row['index']] = $row;
+                }
+            }
+
+            return $byIndex;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    protected function verifyAndSaveSingle(Business $business, array $cand, string $businessContext): ?BusinessFile
+    {
+        $tmpPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'verify_' . Str::random(10) . '.' . $cand['ext'];
+        file_put_contents($tmpPath, $cand['body']);
+
+        try {
+            $prompt = <<<PROMPT
+Verify whether this image authentically matches this real business before putting it on their public website.
+
+Business Context:
+{$businessContext}
+
+Strict Verification Rules:
+- Return verified_match = true ONLY if the image clearly and genuinely represents this exact business, its real products/services, environment, or industry.
+- Return verified_match = false if it is an unrelated person/portrait, wrong industry, blurry slide, chart, map, or irrelevant logo.
+
+Return JSON only:
+{
+  "verified_match": true,
+  "reason": "short clear reason",
+  "description": "factual description of what is in this photo",
+  "recommended_section": "hero|about|services|products|projects|rooms|gallery"
+}
+PROMPT;
+
+            $raw = $this->gemini->describeImage($tmpPath, $cand['mime'], $prompt, true);
+            $verdict = $this->gemini->decodeJson($raw);
+
+            if (($verdict['verified_match'] ?? false) !== true) {
+                Log::info('Stock image rejected by AI Vision verification', [
+                    'business' => $business->name,
+                    'url' => $cand['url'],
+                    'reason' => $verdict['reason'] ?? 'Unmatched',
+                ]);
+                return null;
+            }
+
+            return $this->persistVerifiedImage($business, $cand, $verdict);
+        } catch (Throwable $e) {
+            Log::warning('Image verification skipped due to error: ' . $e->getMessage(), ['url' => $cand['url']]);
+            return null;
+        } finally {
+            @unlink($tmpPath);
+        }
+    }
+
+    protected function persistVerifiedImage(Business $business, array $cand, array $verdict): ?BusinessFile
+    {
+        $section = (string) ($verdict['recommended_section'] ?? 'gallery');
+        if (! in_array($section, ['hero', 'about', 'services', 'products', 'projects', 'rooms', 'gallery'], true)) {
+            $section = 'gallery';
+        }
+
+        $description = trim((string) ($verdict['description'] ?? $cand['title'] ?? ''));
+        $filename = Str::slug(Str::limit($description ?: ($business->name ?: 'photo'), 40, '')) ?: 'photo';
+        $originalName = $filename . '-' . Str::lower(Str::random(4)) . '.' . $cand['ext'];
+        $path = 'businesses/' . $business->id . '/photo/' . Str::uuid() . '.' . $cand['ext'];
+
+        Storage::disk('local')->put($path, $cand['body']);
+
+        $meta = [
+            'caption' => $description ?: $business->displayName(),
+            'description' => $description ?: 'Verified business photo',
+            'detected_text' => '',
+            'recommended_section' => $section,
+            'quality' => 'high',
+            'orientation' => $cand['orientation'],
+            'source_url' => $cand['url'],
+            'image_hash' => $cand['hash'],
+            'is_relevant' => true,
+            'relevance_reason' => (string) ($verdict['reason'] ?? 'Verified by AI Vision'),
+        ];
+
+        return $business->files()->create([
+            'category' => 'photo',
+            'original_name' => $originalName,
+            'disk' => 'local',
+            'path' => $path,
+            'mime' => $cand['mime'],
+            'size' => strlen($cand['body']),
+            'extracted_text' => json_encode($meta),
+            'extraction_status' => 'complete',
+            'is_relevant' => true,
+            'user_decision' => 'auto',
+        ]);
+    }
+
+    protected function downloadPool(array $urlTitleMap, array &$seenHashes): array
+    {
+        $urls = array_keys($urlTitleMap);
+        $responses = Http::pool(function (Pool $pool) use ($urls) {
+            foreach ($urls as $i => $url) {
+                $pool->as((string) $i)
+                    ->timeout(8)
+                    ->connectTimeout(4)
+                    ->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])
+                    ->withoutVerifying()
+                    ->get($url);
+            }
+        });
+
+        $valid = [];
+        foreach ($urls as $i => $url) {
+            $res = $responses[(string) $i] ?? null;
+            if ($res instanceof Throwable || ! $res || ! $res->successful()) {
+                continue;
+            }
+            $validated = $this->validateImageBytes(
+                $res->body(),
+                (string) $res->header('Content-Type')
+            );
+            if (! $validated) {
+                continue;
+            }
+            if (isset($seenHashes[$validated['hash']])) {
+                continue;
+            }
+            $seenHashes[$validated['hash']] = true;
+            $valid[] = array_merge($validated, [
+                'url' => $url,
+                'title' => $urlTitleMap[$url] ?? '',
+            ]);
+        }
+
+        return $valid;
+    }
+
     protected function collectCandidateUrls(Business $business, string $context): array
     {
         $candidates = [];
@@ -242,11 +438,11 @@ PROMPT;
             }
         }
 
-        // 2. AI-generated visual search queries based strictly on actual business context (never template tagline)
-        $queries = $this->generateVisualQueries($business, $context);
+        // 2. AI-generated visual search queries based strictly on actual business context
+        $queries = array_slice($this->generateVisualQueries($business, $context), 0, 3);
         foreach ($queries as $q) {
             $candidates = array_merge($candidates, $this->search($q, 4));
-            if (count($candidates) >= 14) {
+            if (count($candidates) >= 12) {
                 break;
             }
         }
@@ -258,17 +454,17 @@ PROMPT;
     {
         try {
             $prompt = <<<PROMPT
-Generate 4 concise, concrete 2-to-3-word stock photo search queries for this business so we can find high-quality real-world photographs.
+Generate 3 concise, concrete 2-to-3-word stock photo search queries for this business so we can find high-quality real-world photographs.
 Examples:
-- Real estate company -> ["luxury modern villa", "modern living room", "luxury house exterior", "modern apartment building"]
-- Space / rocket company -> ["space rocket launch", "satellite in orbit", "aerospace launch pad", "spacecraft capsule"]
-- Restaurant -> ["indian restaurant food", "fine dining interior", "chef plated dish", "restaurant table"]
+- Real estate company -> ["luxury modern villa", "modern living room", "luxury house exterior"]
+- Space / rocket company -> ["space rocket launch", "satellite in orbit", "aerospace launch pad"]
+- Restaurant -> ["indian restaurant food", "fine dining interior", "chef plated dish"]
 
 Business Context:
 {$context}
 
 Return JSON only:
-{"queries": ["query 1", "query 2", "query 3", "query 4"]}
+{"queries": ["query 1", "query 2", "query 3"]}
 PROMPT;
 
             $json = $this->gemini->generateJson($prompt);
@@ -278,7 +474,7 @@ PROMPT;
             )));
 
             if (! empty($queries)) {
-                return array_slice($queries, 0, 4);
+                return array_slice($queries, 0, 3);
             }
         } catch (Throwable) {
             // Fall back to deterministic keyword extraction
@@ -348,7 +544,8 @@ PROMPT;
     protected function downloadBytes(string $imageUrl): ?array
     {
         try {
-            $res = Http::timeout(15)
+            $res = Http::timeout(10)
+                ->connectTimeout(4)
                 ->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])
                 ->withoutVerifying()
                 ->get($imageUrl);
@@ -357,31 +554,53 @@ PROMPT;
                 return null;
             }
 
-            $body = $res->body();
-            if (strlen($body) < 3000 || strlen($body) > 8 * 1024 * 1024) {
-                return null;
-            }
-
-            $contentType = strtolower(trim(explode(';', (string) $res->header('Content-Type'))[0]));
-            $extMap = [
-                'image/jpeg' => 'jpg',
-                'image/jpg' => 'jpg',
-                'image/png' => 'png',
-                'image/webp' => 'webp',
-            ];
-
-            if (! isset($extMap[$contentType])) {
-                return null;
-            }
-
-            return [
-                'body' => $body,
-                'mime' => $contentType,
-                'ext' => $extMap[$contentType],
-            ];
+            return $this->validateImageBytes($res->body(), (string) $res->header('Content-Type'));
         } catch (Throwable) {
             return null;
         }
+    }
+
+    protected function validateImageBytes(string $body, string $headerContentType = ''): ?array
+    {
+        $len = strlen($body);
+        if ($len < 3000 || $len > 8 * 1024 * 1024) {
+            return null;
+        }
+
+        $info = @getimagesizefromstring($body);
+        if ($info === false || empty($info[0]) || empty($info[1])) {
+            return null;
+        }
+
+        // Reject tiny/icon images so cards & hero never look broken or pixelated
+        if ($info[0] < 350 || $info[1] < 200) {
+            return null;
+        }
+
+        $detectedMime = strtolower((string) ($info['mime'] ?? ''));
+        $headerMime = strtolower(trim(explode(';', $headerContentType)[0]));
+        $mime = $detectedMime ?: $headerMime;
+
+        $extMap = [
+            'image/jpeg' => 'jpg',
+            'image/jpg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+        ];
+
+        if (! isset($extMap[$mime])) {
+            return null;
+        }
+
+        $orientation = $info[0] > $info[1] ? 'landscape' : ($info[1] > $info[0] ? 'portrait' : 'square');
+
+        return [
+            'body' => $body,
+            'mime' => $mime,
+            'ext' => $extMap[$mime],
+            'orientation' => $orientation,
+            'hash' => sha1($body),
+        ];
     }
 
     protected function isIrrelevantTitle(string $title): bool
@@ -393,107 +612,76 @@ PROMPT;
         return (bool) preg_match('/\b(logo|icon|flag|map|diagram|chart|graph|signature|seal|coat of arms|portrait|headshot|biography|screenshot)\b/i', $title);
     }
 
-    protected function searchOpenverse(string $query, int $limit): array
+    protected function parseOpenverseResponse(mixed $res): array
     {
-        try {
-            $res = Http::timeout(10)
-                ->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])
-                ->withoutVerifying()
-                ->get('https://api.openverse.org/v1/images/', [
-                    'q' => $query,
-                    'page_size' => min(18, max(8, $limit * 2)),
-                    'mature' => 'false',
-                ]);
-
-            if (! $res->successful()) {
-                return [];
-            }
-
-            $out = [];
-            foreach ($res->json('results', []) as $row) {
-                $url = $row['url'] ?? '';
-                if (! is_string($url) || ! str_starts_with($url, 'https://')) {
-                    continue;
-                }
-                if (! preg_match('/\.(jpe?g|png|webp)(\?|$)/i', $url)) {
-                    continue;
-                }
-                $width = (int) ($row['width'] ?? 0);
-                if ($width > 0 && $width < 500) {
-                    continue;
-                }
-                $out[] = [
-                    'url' => $url,
-                    'thumbnail' => $row['thumbnail'] ?? $url,
-                    'title' => trim((string) ($row['title'] ?? 'Photo')),
-                    'source' => 'openverse',
-                ];
-            }
-
-            return $out;
-        } catch (Throwable) {
+        if ($res instanceof Throwable || ! $res || ! $res->successful()) {
             return [];
         }
+
+        $out = [];
+        foreach ($res->json('results', []) as $row) {
+            $url = $row['url'] ?? '';
+            if (! is_string($url) || ! str_starts_with($url, 'https://')) {
+                continue;
+            }
+            if (! preg_match('/\.(jpe?g|png|webp)(\?|$)/i', $url)) {
+                continue;
+            }
+            $width = (int) ($row['width'] ?? 0);
+            if ($width > 0 && $width < 500) {
+                continue;
+            }
+            $out[] = [
+                'url' => $url,
+                'thumbnail' => $row['thumbnail'] ?? $url,
+                'title' => trim((string) ($row['title'] ?? 'Photo')),
+                'source' => 'openverse',
+            ];
+        }
+
+        return $out;
     }
 
-    protected function searchWikimediaCommons(string $query, int $limit): array
+    protected function parseCommonsResponse(mixed $res): array
     {
-        try {
-            $res = Http::timeout(10)
-                ->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])
-                ->withoutVerifying()
-                ->get('https://commons.wikimedia.org/w/api.php', [
-                    'action' => 'query',
-                    'generator' => 'search',
-                    'gsrnamespace' => 6,
-                    'gsrsearch' => $query,
-                    'gsrlimit' => min(12, max(6, $limit * 2)),
-                    'prop' => 'imageinfo',
-                    'iiprop' => 'url|mime|size',
-                    'iiurlwidth' => 1280,
-                    'format' => 'json',
-                ]);
-
-            if (! $res->successful()) {
-                return [];
-            }
-
-            $out = [];
-            foreach ($res->json('query.pages', []) as $page) {
-                $info = $page['imageinfo'][0] ?? null;
-                if (! is_array($info)) {
-                    continue;
-                }
-                $mime = strtolower((string) ($info['mime'] ?? ''));
-                if (! in_array($mime, ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'], true)) {
-                    continue;
-                }
-                if ((int) ($info['width'] ?? 0) < 650) {
-                    continue;
-                }
-                $url = $info['thumburl'] ?? $info['url'] ?? '';
-                if (! is_string($url) || ! str_starts_with($url, 'https://')) {
-                    continue;
-                }
-                $title = preg_replace('/^File:/i', '', (string) ($page['title'] ?? 'Photo')) ?? 'Photo';
-                $out[] = [
-                    'url' => $url,
-                    'thumbnail' => $url,
-                    'title' => trim($title),
-                    'source' => 'commons',
-                ];
-            }
-
-            return $out;
-        } catch (Throwable) {
+        if ($res instanceof Throwable || ! $res || ! $res->successful()) {
             return [];
         }
+
+        $out = [];
+        foreach ($res->json('query.pages', []) as $page) {
+            $info = $page['imageinfo'][0] ?? null;
+            if (! is_array($info)) {
+                continue;
+            }
+            $mime = strtolower((string) ($info['mime'] ?? ''));
+            if (! in_array($mime, ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'], true)) {
+                continue;
+            }
+            if ((int) ($info['width'] ?? 0) < 650) {
+                continue;
+            }
+            $url = $info['thumburl'] ?? $info['url'] ?? '';
+            if (! is_string($url) || ! str_starts_with($url, 'https://')) {
+                continue;
+            }
+            $title = preg_replace('/^File:/i', '', (string) ($page['title'] ?? 'Photo')) ?? 'Photo';
+            $out[] = [
+                'url' => $url,
+                'thumbnail' => $url,
+                'title' => trim($title),
+                'source' => 'commons',
+            ];
+        }
+
+        return $out;
     }
 
     protected function searchWikipedia(string $query, int $limit): array
     {
         try {
-            $res = Http::timeout(10)
+            $res = Http::timeout(7)
+                ->connectTimeout(4)
                 ->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])
                 ->withoutVerifying()
                 ->get('https://en.wikipedia.org/w/api.php', [

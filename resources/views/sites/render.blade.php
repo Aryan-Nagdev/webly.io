@@ -119,13 +119,16 @@
     @php
         $heroSliderImages = collect($home->content('image_ids', []))
             ->map(fn ($id) => $photos->get($id))
-            ->filter()
+            ->filter(fn ($p) => $p && filled(business_image_url($p, $mode)))
             ->unique('id')
             ->take(6)
             ->values();
         $spotlightItems = collect();
         foreach ($enabled->whereIn('key', ['services', 'products', 'projects', 'rooms']) as $sec) {
-            $secImgs = collect($sec->content('image_ids', []))->map(fn ($id) => $photos->get($id))->filter()->values();
+            $secImgs = collect($sec->content('image_ids', []))
+                ->map(fn ($id) => $photos->get($id))
+                ->filter(fn ($p) => $p && filled(business_image_url($p, $mode)))
+                ->values();
             foreach ($sec->content('items', []) as $itIdx => $it) {
                 if (!empty($it['title'])) {
                     $spotlightItems->push([
@@ -221,7 +224,7 @@
                                     : ($slideSpot ? trim(($slideSpot['price'] ? $slideSpot['price'] . ' · ' : '') . $slideSpot['section_title']) : $catInfo['badge']);
                             @endphp
                             <div class="gs-hero-slide {{ $hIdx === 0 ? 'active' : '' }}" data-hero-slide="{{ $hIdx }}" data-slide-title="{{ $slideTitle }}" data-slide-sub="{{ $slideSub }}">
-                                <img src="{{ business_image_url($hPhoto, $mode) }}" alt="{{ $slideTitle }}">
+                                <img src="{{ business_image_url($hPhoto, $mode) }}" alt="{{ $slideTitle }}" onerror="handleBrokenSiteImage(this)">
                             </div>
                         @endforeach
                         @if ($heroSliderImages->count() > 1)
@@ -353,8 +356,8 @@
                             </div>
                         </div>
                         @if ($spImgUrl)
-                            <div class="gs-spotlight-media">
-                                <img src="{{ $spImgUrl }}" alt="{{ $sp['title'] }}" loading="lazy">
+                            <div class="gs-spotlight-media" data-img-wrap>
+                                <img src="{{ $spImgUrl }}" alt="{{ $sp['title'] }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                             </div>
                         @else
                             <div class="gs-spotlight-media gs-spotlight-media-icon">
@@ -384,7 +387,11 @@
     @php
         $baseKey = preg_replace('/-\d+$/', '', $section->key);
         $secTitle = $section->content('headline') ?: ($section->title ?: ucfirst(str_replace('_', ' ', $baseKey)));
-        $secImages = collect($section->content('image_ids', []))->map(fn ($id) => $photos->get($id))->filter()->values();
+        $secImages = collect($section->content('image_ids', []))
+            ->map(fn ($id) => $photos->get($id))
+            ->filter(fn ($p) => $p && filled(business_image_url($p, $mode)))
+            ->unique('id')
+            ->values();
         $items = $section->content('items', []);
     @endphp
 
@@ -394,6 +401,7 @@
             @if ($baseKey === 'about')
                 @php
                     $aboutImg = $secImages->first();
+                    $aboutImgUrl = $aboutImg ? business_image_url($aboutImg, $mode) : null;
                 @endphp
                 <div class="gs-about-layout">
                     <div>
@@ -416,9 +424,9 @@
                     </div>
 
                     <div class="gs-about-image-stack">
-                        @if ($aboutImg)
-                            <div class="gs-about-image-main">
-                                <img src="{{ business_image_url($aboutImg, $mode) }}" alt="{{ $aboutImg->original_name }}" loading="lazy">
+                        @if ($aboutImgUrl)
+                            <div class="gs-about-image-main" data-img-wrap>
+                                <img src="{{ $aboutImgUrl }}" alt="{{ $aboutImg->original_name }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                             </div>
                             <div class="gs-about-badge">
                                 <div class="gs-about-badge-icon"><i class="bi {{ $catInfo['icon'] }}"></i></div>
@@ -466,12 +474,13 @@
                         @continue(empty($item['title']) && empty($item['description']))
                         @php
                             $roomImg = $secImages->get($idx);
+                            $roomImgUrl = $roomImg ? business_image_url($roomImg, $mode) : null;
                             $amenityList = array_filter(array_map('trim', explode(',', $item['description'] ?? '')));
                         @endphp
                         <article class="gs-card gs-room-card gs-3d-card">
-                            @if ($roomImg)
-                                <div class="gs-room-card-image">
-                                    <img src="{{ business_image_url($roomImg, $mode) }}" alt="{{ $item['title'] ?? 'Room' }}" loading="lazy">
+                            @if ($roomImgUrl)
+                                <div class="gs-room-card-image" data-img-wrap>
+                                    <img src="{{ $roomImgUrl }}" alt="{{ $item['title'] ?? 'Room' }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                                     @if (!empty($item['price']))
                                         <span class="gs-room-card-badge">{{ $item['price'] }}</span>
                                     @endif
@@ -526,11 +535,14 @@
                 <div class="gs-grid">
                     @foreach ($items as $idx => $item)
                         @continue(empty($item['title']) && empty($item['description']))
-                        @php $projImg = $secImages->get($idx); @endphp
+                        @php
+                            $projImg = $secImages->get($idx);
+                            $projImgUrl = $projImg ? business_image_url($projImg, $mode) : null;
+                        @endphp
                         <article class="gs-project-card gs-3d-card">
-                            @if ($projImg)
-                                <div class="gs-project-image">
-                                    <img src="{{ business_image_url($projImg, $mode) }}" alt="{{ $item['title'] ?? 'Project' }}" loading="lazy">
+                            @if ($projImgUrl)
+                                <div class="gs-project-image" data-img-wrap>
+                                    <img src="{{ $projImgUrl }}" alt="{{ $item['title'] ?? 'Project' }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                                 </div>
                             @endif
                             <div class="gs-project-body">
@@ -566,11 +578,12 @@
                         @continue(empty($item['title']) && empty($item['description']))
                         @php
                             $menuImg = $secImages->get($idx);
+                            $menuImgUrl = $menuImg ? business_image_url($menuImg, $mode) : null;
                         @endphp
                         <article class="gs-menu-card gs-3d-card" data-search="{{ strtolower(($item['title'] ?? '') . ' ' . ($item['description'] ?? '')) }}">
-                            @if ($menuImg)
-                                <div class="gs-card-thumb">
-                                    <img src="{{ business_image_url($menuImg, $mode) }}" alt="{{ $item['title'] ?? 'Item' }}" loading="lazy">
+                            @if ($menuImgUrl)
+                                <div class="gs-card-thumb" data-img-wrap>
+                                    <img src="{{ $menuImgUrl }}" alt="{{ $item['title'] ?? 'Item' }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                                 </div>
                             @endif
                             <div>
@@ -666,11 +679,12 @@
                         @php
                             $icon = $mapItemIcon(($item['title'] ?? '') . ' ' . ($item['description'] ?? ''));
                             $srvImg = $secImages->get($idx);
+                            $srvImgUrl = $srvImg ? business_image_url($srvImg, $mode) : null;
                         @endphp
                         <article class="gs-card gs-3d-card">
-                            @if ($srvImg)
-                                <div class="gs-card-thumb" style="margin: -1.75rem -1.75rem 1.25rem; border-radius: 0;">
-                                    <img src="{{ business_image_url($srvImg, $mode) }}" alt="{{ $item['title'] ?? 'Service' }}" loading="lazy">
+                            @if ($srvImgUrl)
+                                <div class="gs-card-thumb" data-img-wrap style="margin: -1.75rem -1.75rem 1.25rem; border-radius: 0;">
+                                    <img src="{{ $srvImgUrl }}" alt="{{ $item['title'] ?? 'Service' }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                                 </div>
                             @endif
                             <div class="gs-card-header">
@@ -705,8 +719,8 @@
                             <div class="gs-carousel-track" id="track-{{ $section->id }}">
                                 @foreach ($secImages as $photo)
                                     @php $imgUrl = business_image_url($photo, $mode); @endphp
-                                    <div class="gs-carousel-slide" onclick="openLightbox('{{ $imgUrl }}', '{{ addslashes($photo->original_name) }}')">
-                                        <img src="{{ $imgUrl }}" alt="{{ $photo->original_name }}" loading="lazy">
+                                    <div class="gs-carousel-slide" data-img-wrap onclick="openLightbox('{{ $imgUrl }}', '{{ addslashes($photo->original_name) }}')">
+                                        <img src="{{ $imgUrl }}" alt="{{ $photo->original_name }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                                         <div class="gs-carousel-slide-caption">
                                             <span>{{ $photo->original_name }}</span>
                                             <span style="font-size: 0.78rem; opacity: 0.85;"><i class="bi bi-arrows-fullscreen"></i> Click to enlarge</span>
@@ -726,8 +740,8 @@
                     <div class="gs-gallery-grid">
                         @foreach ($secImages as $idx => $photo)
                             @php $imgUrl = business_image_url($photo, $mode); @endphp
-                            <div class="gs-gallery-item" onclick="setCarouselSlide('{{ $section->id }}', {{ $idx }}); openLightbox('{{ $imgUrl }}', '{{ addslashes($photo->original_name) }}')">
-                                <img src="{{ $imgUrl }}" alt="{{ $photo->original_name }}" loading="lazy">
+                            <div class="gs-gallery-item" data-img-wrap onclick="setCarouselSlide('{{ $section->id }}', {{ $idx }}); openLightbox('{{ $imgUrl }}', '{{ addslashes($photo->original_name) }}')">
+                                <img src="{{ $imgUrl }}" alt="{{ $photo->original_name }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                                 <div class="gs-gallery-item-overlay">
                                     <span class="gs-gallery-caption">{{ $photo->original_name }}</span>
                                     <i class="bi bi-zoom-in" style="color: #fff;"></i>
@@ -739,8 +753,8 @@
                     <div class="gs-gallery-grid">
                         @foreach ($secImages as $photo)
                             @php $imgUrl = business_image_url($photo, $mode); @endphp
-                            <div class="gs-gallery-item" onclick="openLightbox('{{ $imgUrl }}', '{{ addslashes($photo->original_name) }}')">
-                                <img src="{{ $imgUrl }}" alt="{{ $photo->original_name }}" loading="lazy">
+                            <div class="gs-gallery-item" data-img-wrap onclick="openLightbox('{{ $imgUrl }}', '{{ addslashes($photo->original_name) }}')">
+                                <img src="{{ $imgUrl }}" alt="{{ $photo->original_name }}" loading="lazy" onerror="handleBrokenSiteImage(this)">
                                 <div class="gs-gallery-item-overlay">
                                     <span class="gs-gallery-caption">{{ $photo->original_name }}</span>
                                     <i class="bi bi-zoom-in" style="color: #fff;"></i>
@@ -941,6 +955,16 @@
 </footer>
 
 <script>
+function handleBrokenSiteImage(img) {
+    if (!img) return;
+    const wrap = img.closest('[data-img-wrap]') || img.parentElement;
+    if (wrap) {
+        wrap.style.display = 'none';
+    } else {
+        img.style.display = 'none';
+    }
+}
+
 function closeMobileNav() {
     const menu = document.getElementById('gsNavMenu');
     if (menu) menu.classList.remove('open');

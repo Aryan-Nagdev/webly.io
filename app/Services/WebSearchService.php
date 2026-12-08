@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Business;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -16,6 +17,14 @@ class WebSearchService
         $name = $business->name ?: 'Unknown business name';
         $city = $business->city ?: 'Unknown city';
         $knownUrls = collect($fetchedLinks)->pluck('url')->filter()->implode(', ');
+        $cacheKey = 'web_search:' . sha1($name . '|' . $city . '|' . $knownUrls);
+
+        if (! app()->runningUnitTests()) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && ($cached['ok'] ?? false)) {
+                return $cached;
+            }
+        }
 
         $prompt = <<<PROMPT
 Search the public web for this business and return JSON only.
@@ -43,12 +52,18 @@ PROMPT;
         try {
             $json = $this->gemini->generateJson($prompt, [], true);
 
-            return [
+            $result = [
                 'ok' => true,
                 'provider' => 'gemini_google_search',
                 'result' => $json,
                 'error' => null,
             ];
+
+            if (! app()->runningUnitTests()) {
+                Cache::put($cacheKey, $result, 1800);
+            }
+
+            return $result;
         } catch (Throwable $e) {
             Log::warning('Gemini web search failed; trying DuckDuckGo fallback.', [
                 'error' => $e->getMessage(),
