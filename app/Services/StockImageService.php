@@ -23,6 +23,10 @@ class StockImageService
 
         $results = $this->searchOpenverse($cleanQuery, $limit);
         if (count($results) < $limit) {
+            $commons = $this->searchWikimediaCommons($cleanQuery, $limit - count($results));
+            $results = array_values(array_merge($results, $commons));
+        }
+        if (count($results) < $limit) {
             $wiki = $this->searchWikipedia($cleanQuery, $limit - count($results));
             $results = array_values(array_merge($results, $wiki));
         }
@@ -254,14 +258,17 @@ PROMPT;
     {
         try {
             $prompt = <<<PROMPT
-Generate 3 concise, concrete stock photo search queries (2 to 4 words each) for this exact business so we can find accurate real-world photographs.
-Do NOT include unrelated topics. Focus on the real physical products, environment, or industry of this business.
+Generate 4 concise, concrete 2-to-3-word stock photo search queries for this business so we can find high-quality real-world photographs.
+Examples:
+- Real estate company -> ["luxury modern villa", "modern living room", "luxury house exterior", "modern apartment building"]
+- Space / rocket company -> ["space rocket launch", "satellite in orbit", "aerospace launch pad", "spacecraft capsule"]
+- Restaurant -> ["indian restaurant food", "fine dining interior", "chef plated dish", "restaurant table"]
 
 Business Context:
 {$context}
 
 Return JSON only:
-{"queries": ["query 1", "query 2", "query 3"]}
+{"queries": ["query 1", "query 2", "query 3", "query 4"]}
 PROMPT;
 
             $json = $this->gemini->generateJson($prompt);
@@ -420,6 +427,60 @@ PROMPT;
                     'thumbnail' => $row['thumbnail'] ?? $url,
                     'title' => trim((string) ($row['title'] ?? 'Photo')),
                     'source' => 'openverse',
+                ];
+            }
+
+            return $out;
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    protected function searchWikimediaCommons(string $query, int $limit): array
+    {
+        try {
+            $res = Http::timeout(10)
+                ->withHeaders(['User-Agent' => 'WeblyStudio/1.0'])
+                ->withoutVerifying()
+                ->get('https://commons.wikimedia.org/w/api.php', [
+                    'action' => 'query',
+                    'generator' => 'search',
+                    'gsrnamespace' => 6,
+                    'gsrsearch' => $query,
+                    'gsrlimit' => min(12, max(6, $limit * 2)),
+                    'prop' => 'imageinfo',
+                    'iiprop' => 'url|mime|size',
+                    'iiurlwidth' => 1280,
+                    'format' => 'json',
+                ]);
+
+            if (! $res->successful()) {
+                return [];
+            }
+
+            $out = [];
+            foreach ($res->json('query.pages', []) as $page) {
+                $info = $page['imageinfo'][0] ?? null;
+                if (! is_array($info)) {
+                    continue;
+                }
+                $mime = strtolower((string) ($info['mime'] ?? ''));
+                if (! in_array($mime, ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'], true)) {
+                    continue;
+                }
+                if ((int) ($info['width'] ?? 0) < 650) {
+                    continue;
+                }
+                $url = $info['thumburl'] ?? $info['url'] ?? '';
+                if (! is_string($url) || ! str_starts_with($url, 'https://')) {
+                    continue;
+                }
+                $title = preg_replace('/^File:/i', '', (string) ($page['title'] ?? 'Photo')) ?? 'Photo';
+                $out[] = [
+                    'url' => $url,
+                    'thumbnail' => $url,
+                    'title' => trim($title),
+                    'source' => 'commons',
                 ];
             }
 
